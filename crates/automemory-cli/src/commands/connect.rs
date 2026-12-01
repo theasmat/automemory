@@ -35,7 +35,7 @@ pub fn execute(agent: &str, global: bool) -> Result<()> {
     } else {
         match super::adapter::find_adapter(agent) {
             Some(adapter) => {
-                if !matches!(adapter.id, "agy" | "claude" | "codex") {
+                if !matches!(adapter.id, "agy" | "claude" | "codex" | "opencode") {
                     println!(
                         "note: '{}' is experimental (MCP config only, untested in v1).\n",
                         adapter.id
@@ -838,8 +838,9 @@ pub(crate) fn connect_all(
     if failures.is_empty() {
         println!("✓ Connected the supported agents: agy, claude, codex.");
     }
+    println!("  OpenCode (hooks through a plugin): `automemory connect opencode`.");
     println!("  Experimental (MCP only, untested): run `automemory connect <name>` for any of");
-    println!("  claude-desktop, cursor, windsurf, continue, cline, roo, zed, opencode,");
+    println!("  claude-desktop, cursor, windsurf, continue, cline, roo, zed,");
     println!("  goose, gemini-cli, copilot. Anything else: `connect other --mcp-file <path> --name <agent>`.");
     println!("========================================================");
     if !failures.is_empty() {
@@ -862,14 +863,40 @@ pub(crate) fn connect_opencode(
     };
 
     merge_mcp_config(&target_path, exe_path, "opencode")?;
+    let plugin = opencode_plugin_path(home, workspace_root, global);
+    if let Some(parent) = plugin.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    write_atomic(&plugin, &opencode_plugin(exe_path))?;
 
     let scope_tag = if global { "[GLOBAL]" } else { "[WORKSPACE]" };
     println!(
-        "✓ {} Connected to OpenCode at {}",
+        "✓ {} Connected to OpenCode at {} (hooks plugin: {})",
         scope_tag,
-        target_path.display()
+        target_path.display(),
+        plugin.display()
     );
     Ok(())
+}
+
+/// OpenCode loads every `{plugin,plugins}/*.{js,ts}` in `~/.config/opencode` and in the project's `.opencode`.
+pub(crate) fn opencode_plugin_path(home: &Path, workspace_root: &Path, global: bool) -> PathBuf {
+    let dir = if global { home.join(".config").join("opencode") } else { workspace_root.join(".opencode") };
+    dir.join("plugins").join("automemory.js")
+}
+
+const OPENCODE_PLUGIN: &str = include_str!("opencode_plugin.js");
+const EXE_SLOT: &str = "__AUTOMEMORY_EXE__";
+
+/// The plugin with the binary's path in it.
+pub(crate) fn opencode_plugin(exe_path: &str) -> String {
+    OPENCODE_PLUGIN.replacen(EXE_SLOT, &serde_json::Value::from(exe_path).to_string(), 1)
+}
+
+/// True when `text` is the plugin `connect` writes, for any binary path (a user's edits keep it).
+pub(crate) fn is_our_opencode_plugin(text: &str) -> bool {
+    let (head, tail) = OPENCODE_PLUGIN.split_once(EXE_SLOT).expect("template has the slot");
+    text.len() > head.len() + tail.len() && text.starts_with(head) && text.ends_with(tail)
 }
 
 // ── Goose (Block) ─────────────────────────────────────────────────────────────

@@ -4,6 +4,9 @@ What has shipped, by area. Dates are in `git log`. Open work: [docs/roadmap.md](
 
 ## Memory quality plan, step 1 (recall eval)
 
+### Added
+- OpenCode hooks: `automemory connect opencode` also writes a plugin (`.opencode/plugins/automemory.js`, or `~/.config/opencode/plugins/` with `--global`) that runs `automemory hook --agent opencode` on session start, each prompt, before and after each tool, when the session goes idle and before a compaction. What the prompt hook returns (the resume pack, waiting notes) is added to the user's message, so a new OpenCode session starts with the previous session's state like Claude Code, Codex and Antigravity do; a guardrail deny or ask blocks the tool call with the reason. Before, OpenCode had MCP only and got nothing unless the model called a tool. `disconnect opencode` deletes the plugin unless it was edited. Checked end to end with OpenCode 1.19.6 against a local stub model.
+
 ### Fixed
 - Git backup did not start when an agent turn ended, so the notes of the last turn waited for the next prompt (or never left the computer if the session was the last of the day). The turn end now starts a backup, and a request that arrives inside the 20 s window schedules one catch-up pass instead of being dropped. Found by a soak test (100 notes in 10 minutes: all on the remote, at most 4 behind, restore 100/100).
 - Git backup to a new remote was empty: a database that had already synced to one remote believed everything was sent, so a recreated repository, another provider, or a database restored on a new computer received nothing, and the new remote also refused later changes because this computer's announcement was not in it. A change of remote now clears the sent-state and re-announces the computer, and setup warns when the remote does not hold everything yet. Found by testing against a real GitHub repository.
