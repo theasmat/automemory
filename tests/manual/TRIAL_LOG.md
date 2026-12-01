@@ -31,7 +31,7 @@ Statuses: `PENDING`, `PASS`, `FAIL`, `PARTIAL`, `BLOCKED`.
 | T11 | Planning room: two real agents agree a plan, the human approves it | PASS (3 fixes) | 2026-10-20 |
 | T11b | Room started in the dashboard; invited agents find it with no id pasted | PASS | 2026-10-20 |
 | T12 | Antigravity long chat continued in Claude Code (brief + history) | PENDING | |
-| T13 | Project library with Claude Code, Antigravity and Codex | PENDING | |
+| T13 | Project library with Claude Code, Antigravity and Codex | PASS (Claude Code + Antigravity; Codex at its usage limit; 2 fixes) | 2026-12-01 |
 
 ## Test cases
 
@@ -561,7 +561,14 @@ goal, a next step and what was ruled out, you confirm the drafts, and Claude Cod
 was ruled out and why / next step" from the brief without you re-explaining. Record the result and any wrong or missing item below.
 Offline evidence so far: `tests/eval/continuity_eval.py` (golden chats; recall 18/18 on phrasings the drafter was tuned on, so expect lower on real chats).
 
-### T13 Project library with Claude Code, Antigravity and Codex: NOT RUN YET (about 45 minutes)
+### T13 Project library with Claude Code, Antigravity and Codex: PASS on 2026-12-01 (Claude Code haiku + Antigravity; Codex not run, usage limit)
+Run headless in a throwaway AutoMemory home (agents signed in as the owner, AutoMemory behind a wrapper as in the eval's `--login`); approval and restore done as the person (CLI `proposal decide`, dashboard API `/api/library/revert`).
+- Read: both agents gave 37 days, Redis rejected for hosting cost, pelican-2290. Antigravity used `library_get`; Claude Code read `.automemory/library/INDEX.md` and the copies (and called `library_get` once).
+- Write: Claude Code saved `notes/cart-expiry-and-storage.md` with `library.put`. Suggest: Antigravity used `library_propose` (Inbox item, +1 -1); approved -> rev 2 "approved from agy"; restored rev 1 -> rev 3 (37 days again). No agent edited the read-only copy.
+- Cross-agent: a fresh Antigravity session found Claude's note and its content. `git status` showed nothing from `.automemory`; the shared-instructions block in AGENTS.md/CLAUDE.md/GEMINI.md did change (designed).
+- Fixed on the way: Antigravity's MCP calls were logged as `call_mcp_tool` (the checker warned "no library tool call"); they are now named `mcp__<server>__<tool>`. The checker failed to open a WAL database with no AutoMemory process running; it now falls back to `immutable=1`.
+- Not run: step 11 (second computer) here; covered by `tests/scenarios/skill_backup.py` for kept-in-place files.
+
 
 Goal: documents kept outside git are found, read, written and (carefully) changed by three real agents; git stays clean; they sync like the rest.
 Facts the agents cannot guess: the PRD says carts expire after **37 days** and **Redis was rejected**; the git-ignored file holds the marker **pelican-2290**.

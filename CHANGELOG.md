@@ -5,6 +5,7 @@ What has shipped, by area. Dates are in `git log`. Open work: [docs/roadmap.md](
 ## Memory quality plan, step 1 (recall eval)
 
 ### Fixed
+- Antigravity's MCP calls were all logged as `call_mcp_tool`, so the activity log, stats and the T13 check could not tell which AutoMemory tool it used. They are now named like Claude Code's (`mcp__automemory__library_get`). Found running trial T13, which now passes with Claude Code and Antigravity (Codex was at its usage limit). The T13 checker also opens a WAL database when no AutoMemory process is running.
 - A sync started while another pass held the vault lock gave up at once and still said it worked, so a change made after that pass began waited for some later sync (found: a skill edited on a second computer right after a session start did not come back, because the session-start hook's own pass held the lock). A pass now waits up to a minute for the running one, then runs. New scenario `tests/scenarios/skill_backup.py`: a git-ignored skill kept with `library link` reaches a second computer through the git backup, in place and encrypted on the remote, and an edit made there comes back.
 
 ### Added

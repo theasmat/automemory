@@ -1187,6 +1187,12 @@ fn normalize_payload(event: &str, raw: &Value) -> (Option<ToolInfo>, String, Opt
             .or_else(|| tc.get("tool"))
             .and_then(|v| v.as_str())
             .unwrap_or("tool");
+        // Antigravity wraps every MCP call in `call_mcp_tool`: named as Claude Code names it, so the log and stats say which tool it was.
+        let mcp_name = (raw_name == "call_mcp_tool").then(|| {
+            let field = |k: &str| tc.get("args").and_then(|a| a.get(k)).and_then(|v| v.as_str()).unwrap_or("unknown").to_string();
+            format!("mcp__{}__{}", field("ServerName"), field("ToolName"))
+        });
+        let raw_name = mcp_name.as_deref().unwrap_or(raw_name);
 
         // Map Antigravity tool names to canonical categories
         let (category, canonical_name) = match raw_name {
@@ -1478,6 +1484,12 @@ mod native_hook_tests {
         // An ordinary shell command is not read as a patch.
         let (paths, _) = extract_target_paths_and_symbols("command", &json!({ "command": "echo hi" }));
         assert!(paths.is_empty());
+    }
+
+    #[test]
+    fn antigravity_mcp_calls_are_named_by_the_tool_inside() {
+        let raw = json!({"conversationId": "c", "toolCall": {"name": "call_mcp_tool", "args": {"ServerName": "automemory", "ToolName": "library_get", "Arguments": {"path": "a.md"}}}});
+        assert_eq!(normalize_payload("post-tool", &raw).0.unwrap().name, "mcp__automemory__library_get");
     }
 
     #[test]
