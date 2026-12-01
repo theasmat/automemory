@@ -50,6 +50,8 @@ enum Removal {
     RulesBlock(PathBuf, &'static str),
     /// Strip `[mcp_servers.automemory]` tables from a Codex `config.toml`.
     CodexToml(PathBuf),
+    /// Delete the OpenCode hooks plugin while it is still the one `connect` wrote.
+    OpenCodePlugin(PathBuf),
 }
 
 /// Mirror of each `connect_*` target path in `connect.rs`. Workspace paths
@@ -208,6 +210,7 @@ fn targets(agent: &str, home: &Path, cwd: &Path, global: bool) -> Result<Vec<Rem
             } else {
                 ws(&[".opencode", "config.json"])
             }),
+            Removal::OpenCodePlugin(super::connect::opencode_plugin_path(home, cwd, global)),
         ],
         "goose" => vec![Removal::GooseYaml(if global {
             home.join(".config/goose/config.yaml")
@@ -502,6 +505,17 @@ fn apply(op: &Removal) -> Result<bool> {
             super::rules_export::remove_one(root, t)
         }
         Removal::CodexToml(p) => super::connect::strip_codex_toml(p),
+        Removal::OpenCodePlugin(p) => match fs::read_to_string(p) {
+            Ok(text) if super::connect::is_our_opencode_plugin(&text) => {
+                fs::remove_file(p)?;
+                Ok(true)
+            }
+            Ok(_) => {
+                println!("  ⚠ Kept edited file (not our plugin): {}", p.display());
+                Ok(false)
+            }
+            Err(_) => Ok(false),
+        },
     }
 }
 
@@ -522,6 +536,7 @@ fn describe(op: &Removal) -> String {
         Removal::GitHook(p) => format!("git post-commit and pre-commit blocks in {}", p.display()),
         Removal::RulesBlock(root, path) => format!("AutoMemory block in {}", root.join(path).display()),
         Removal::CodexToml(p) => format!("Codex MCP table in {}", p.display()),
+        Removal::OpenCodePlugin(p) => format!("OpenCode hooks plugin {}", p.display()),
     }
 }
 
@@ -565,6 +580,7 @@ fn present(op: &Removal) -> bool {
         }),
         Removal::CursorRules(p) => p.is_file(),
         Removal::OwnedFile(p, expected) => fs::read_to_string(p).is_ok_and(|t| &t == expected),
+        Removal::OpenCodePlugin(p) => fs::read_to_string(p).is_ok_and(|t| super::connect::is_our_opencode_plugin(&t)),
         Removal::RulesBlock(root, path) => fs::read_to_string(root.join(path)).is_ok_and(|t| t.contains("<!-- automemory:begin")),
         Removal::GitHook(root) => {
             let git = automemory_core::sync::GitSync::resolve_git_canonical_root(root).unwrap_or(root.clone());
@@ -1036,6 +1052,30 @@ mod tests {
         assert_eq!(claude["hooks"]["PreToolUse"].as_array().unwrap().len(), 1, "user's Claude hook kept");
         let agy: serde_json::Value = serde_json::from_str(&fs::read_to_string(home.join(".gemini/config/hooks.json")).unwrap()).unwrap();
         assert!(agy.get("automemory").is_none() && agy["mine"]["enabled"] == true);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn opencode_connect_writes_the_hooks_plugin_and_disconnect_removes_only_ours() {
+        use super::super::connect::{connect_opencode, opencode_plugin_path};
+        let dir = sandbox("opencode-plugin");
+        let (home, ws) = (dir.join("home"), dir.join("ws"));
+        git_repo(&ws);
+        for global in [false, true] {
+            connect_opencode(&home, &ws, "/opt/my tools/automemory", global).unwrap();
+            let plugin = fs::read_to_string(opencode_plugin_path(&home, &ws, global)).unwrap();
+            assert!(plugin.contains(r#"const EXE = "/opt/my tools/automemory""#), "binary path is a JS string");
+            assert!(!plugin.contains("__AUTOMEMORY_EXE__"));
+        }
+        assert!(ws.join(".opencode/plugins/automemory.js").is_file() && home.join(".config/opencode/plugins/automemory.js").is_file());
+        // A user's own plugin next to ours stays; an edited copy of ours is kept and reported.
+        write(&ws.join(".opencode/plugins/mine.js"), "export const Mine = async () => ({})\n");
+        let global_plugin = home.join(".config/opencode/plugins/automemory.js");
+        fs::write(&global_plugin, fs::read_to_string(&global_plugin).unwrap() + "// my edit\n").unwrap();
+        run(&home, &ws, "opencode", true, true, false).unwrap();
+        assert!(!ws.join(".opencode/plugins/automemory.js").exists());
+        assert!(ws.join(".opencode/plugins/mine.js").exists());
+        assert!(global_plugin.exists(), "edited plugin kept");
         let _ = fs::remove_dir_all(&dir);
     }
 

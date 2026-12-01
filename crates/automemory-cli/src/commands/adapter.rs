@@ -9,7 +9,7 @@ pub type ConnectFn = fn(&Path, &Path, &str, bool) -> Result<()>;
 
 /// One registry entry per supported agent surface. The `connect` column is
 /// the same installer `automemory connect` uses; `adapter update` re-runs it
-/// to refresh hook/event mappings. `agy`, `claude` and `codex` install native hooks;
+/// to refresh hook/event mappings. `agy`, `claude` and `codex` install native hooks, `opencode` a plugin;
 /// every other surface joins over MCP (the degrade ladder, PRD §7.4).
 pub struct ConnectAdapter {
     pub id: &'static str,
@@ -52,6 +52,15 @@ const CLAUDE_EVENTS: &[CanonicalEvent] = &[
     CanonicalEvent::PostToolUse,
     CanonicalEvent::Stop,
     CanonicalEvent::SessionEnd,
+];
+/// Through the plugin `connect opencode` writes (`opencode_plugin.js`).
+const OPENCODE_EVENTS: &[CanonicalEvent] = &[
+    CanonicalEvent::SessionStart,
+    CanonicalEvent::UserPromptSubmit,
+    CanonicalEvent::PreToolUse,
+    CanonicalEvent::PostToolUse,
+    CanonicalEvent::Stop,
+    CanonicalEvent::PreCompact,
 ];
 const MCP_ONLY: &[CanonicalEvent] = &[];
 
@@ -119,7 +128,7 @@ pub static ADAPTERS: &[ConnectAdapter] = &[
     ConnectAdapter {
         id: "opencode",
         aliases: &[],
-        events: MCP_ONLY,
+        events: OPENCODE_EVENTS,
         connect: connect::connect_opencode,
     },
     ConnectAdapter {
@@ -213,14 +222,14 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), 14);
-        // agy, claude and codex install native hooks; the rest degrade to MCP-only.
+        // agy, claude and codex install native hooks, opencode a plugin; the rest degrade to MCP-only.
         let hooked: Vec<&ConnectAdapter> = ADAPTERS
             .iter()
             .filter(|a| !a.hook_events().is_empty())
             .collect();
         let mut ids: Vec<&str> = hooked.iter().map(|a| a.adapter_id()).collect();
         ids.sort_unstable();
-        assert_eq!(ids, ["agy", "claude", "codex"]);
+        assert_eq!(ids, ["agy", "claude", "codex", "opencode"]);
     }
 
     #[test]
