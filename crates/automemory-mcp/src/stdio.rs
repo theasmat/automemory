@@ -64,6 +64,7 @@ impl StdioTransport {
             }
         }
 
+        self.server.release_holds();
         Ok(())
     }
 }

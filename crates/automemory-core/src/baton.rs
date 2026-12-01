@@ -7,8 +7,39 @@ use uuid::Uuid;
 /// Hard cap: PRD handoff packets stay under 400 tokens (~4 chars/token).
 pub const BATON_CHAR_BUDGET: usize = 1600;
 
+/// The goal line is the user's first prompt of the session (the task), clipped to this many characters; the latest ask to `ASK_CHARS`.
+pub const GOAL_CHARS: usize = 600;
+pub const ASK_CHARS: usize = 300;
+
+fn goal_key(session: &str) -> String {
+    format!("session_goal:{session}")
+}
+
+fn ask_key(session: &str) -> String {
+    format!("session_ask:{session}")
+}
+
+/// Kept by the prompt hook: the session's first prompt is its goal, every later one its latest ask. Secrets removed and the home folder
+/// shown as `~` before anything is stored; local to this computer until a hand-off carries it.
+pub fn remember_prompt(db: &Database, session: &str, text: &str, home: &std::path::Path) {
+    if session == "unknown-session" {
+        return;
+    }
+    let Some(t) = crate::continuity::import::clean(text, home) else { return };
+    if db.sync_kv_get(&goal_key(session)).is_none() {
+        db.sync_kv_set(&goal_key(session), &crate::text::clip(&t, GOAL_CHARS));
+    } else {
+        db.sync_kv_set(&ask_key(session), &crate::text::clip(&t, ASK_CHARS));
+    }
+}
+
+/// What the user asked `session`: its goal and, when there was a later prompt, the latest ask.
+pub fn session_goal(db: &Database, session: &str) -> (Option<String>, Option<String>) {
+    (db.sync_kv_get(&goal_key(session)), db.sync_kv_get(&ask_key(session)))
+}
+
 /// Builds a handoff packet from ledger facts (exit codes, files, leases,
-/// decisions), never from raw agent reasoning.
+/// decisions) and the user's own words to the session, never from raw agent reasoning.
 pub fn build_packet(
     db: &Database,
     project_id: Option<&str>,
@@ -16,7 +47,28 @@ pub fn build_packet(
     agent: &str,
     note: Option<&str>,
 ) -> Result<String> {
+    build_packet_in(db, project_id, from_session, agent, note, None)
+}
+
+/// `build_packet`, with the checkout the session worked in: a git worktree is not a registered project path, and its files are shown
+/// relative to it rather than as absolute paths.
+pub fn build_packet_in(
+    db: &Database,
+    project_id: Option<&str>,
+    from_session: &str,
+    agent: &str,
+    note: Option<&str>,
+    checkout: Option<&str>,
+) -> Result<String> {
     let mut lines = vec![format!("baton from {from_session} ({agent})")];
+    // The task first: without it the next session knows where work stopped, not what the work was (resume eval, 30 Nov 2026).
+    let (goal, ask) = session_goal(db, from_session);
+    if let Some(g) = &goal {
+        lines.push(format!("goal (the user's words): {g}"));
+    }
+    if let Some(a) = ask.filter(|a| Some(a) != goal.as_ref()) {
+        lines.push(format!("latest ask: {a}"));
+    }
 
     // Recent session activity: counts + distinct files + last outcomes.
     let events = db.get_session_events(from_session).unwrap_or_default();
@@ -47,9 +99,10 @@ pub fn build_packet(
         ));
         if !files.is_empty() {
             // Relative to the project, so the next agent on another computer sees `shop/refund.py`, not `/Users/me/.../shop/refund.py`.
-            let roots: Vec<String> = project_id
+            let mut roots: Vec<String> = project_id
                 .map(|p| db.get_project_paths(p).unwrap_or_default().into_iter().map(|pp| pp.local_path).collect())
                 .unwrap_or_default();
+            roots.extend(checkout.map(str::to_string));
             let short = |f: &String| roots.iter().find_map(|r| f.strip_prefix(r.trim_end_matches('/')).map(|x| x.trim_start_matches('/').to_string())).unwrap_or_else(|| f.clone());
             lines.push(format!("files: {}", files.iter().take(8).map(short).collect::<Vec<_>>().join(", ")));
         }
@@ -207,5 +260,24 @@ mod tests {
         assert!(packet.contains("decision[auth]: JWT in cookie"));
         assert!(packet.contains("blocker: flaky redis test"));
         assert!(packet.contains("next: finish auth"));
+    }
+
+    #[test]
+    fn packet_leads_with_the_users_goal_and_latest_ask_scrubbed() {
+        let db = Database::open_in_memory().unwrap();
+        let home = std::path::Path::new("/Users/alice");
+        remember_prompt(&db, "sess-a", "Add discount codes in /Users/alice/shop, three steps; key sk-abcdefghijklmnopqrstuvwxyz1234", home);
+        let packet = build_packet(&db, None, "sess-a", "claude", None).unwrap();
+        let second = packet.lines().nth(1).unwrap();
+        assert!(second.starts_with("goal (the user's words): Add discount codes in ~/shop"), "{packet}");
+        assert!(!packet.contains("sk-abcdefghijklmnopqrstuvwxyz1234") && !packet.contains("latest ask"), "{packet}");
+        remember_prompt(&db, "sess-a", "now do step 2", home);
+        remember_prompt(&db, "sess-a", "   ", home);
+        let packet = build_packet(&db, None, "sess-a", "claude", None).unwrap();
+        assert!(packet.contains("goal (the user's words): Add discount codes") && packet.contains("latest ask: now do step 2"), "{packet}");
+        // another session's prompts are not this one's goal; an unnamed session keeps nothing
+        assert!(!build_packet(&db, None, "sess-b", "claude", None).unwrap().contains("goal"));
+        remember_prompt(&db, "unknown-session", "x", home);
+        assert_eq!(session_goal(&db, "unknown-session"), (None, None));
     }
 }

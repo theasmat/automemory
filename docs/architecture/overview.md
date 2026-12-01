@@ -76,7 +76,7 @@ Agents emit native events → adapter normalizes → pipeline runs ordered handl
 | `session-end` | SessionEnd | Hand-off and sync (Tracewise releases the session's locks) |
 | `pre-commit` | PreCommit | Gate over staged files; Tracewise's answer is merged in. `connect` installs a git pre-commit block that shows the warning in the commit output and blocks only when the hook answers deny (Strict mode); it fails open |
 | `post-commit` | PostCommit | Flip linked memories to `changed`; distill |
-| `user-prompt-submit` | UserPromptSubmit | One-line nudge only if work is assigned |
+| `user-prompt-submit` | UserPromptSubmit | Resume pack once; what other sessions changed since the last prompt (at most 5 lines, `since.rs`); a nudge only if work is assigned |
 | `subagent-*`, `pre/post-compact`, `notify` | — | Ledger only, for attribution/replay |
 
 **Antigravity surfaces.** The CLI (`agy`), the desktop App (2.x) and the IDE share one hook schema and the same workspace file `.agents/hooks.json`; the global file is `~/.gemini/config/hooks.json` (the CLI also reads `~/.gemini/antigravity-cli/settings.json` and plugin `hooks.json`). They differ in data folder (`~/.gemini/antigravity-cli`, `antigravity`, `antigravity-ide`) and skill path (App/IDE `~/.gemini/config/skills`, CLI `~/.gemini/antigravity-cli/skills`). Forum reports from Aug 2026 said hooks ran only in the CLI; they fire in App 2.24. `connect agy` registers hooks exactly once (global file with `-g`, workspace file otherwise, never both), merges into an existing hooks.json under its own `automemory` key, writes no plugin copy and no Claude `.mcp.json`, and the global connect also installs the CLI skill when the CLI is present. Any duplicate registration is harmless at runtime: `hook` claims each invocation (agent + event + payload hash) so a twin within 1.5 s replays the first reply instead of acting twice (only for payloads that carry a step id such as `tool_use_id` or `stepIdx`, so a genuine retry always gets a fresh decision).
@@ -185,6 +185,7 @@ Not built: `memory.upsert/feedback/consolidate/provenance/export/import`, `trace
 | Claude Code | yes | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse(+Failure), Stop via `~/.claude/settings.json` (global) or `.claude/settings.local.json` | hooks (+ optional headless later) |
 | Codex CLI | yes (`config.toml`) | same events via `~/.codex/hooks.json` or `<repo>/.codex/hooks.json`; user must trust them once in `/hooks` | hooks or headless |
 | Antigravity | yes | JSON hooks (`.agents/hooks.json`) | hooks + manager surface |
-| Others (10 connectors, plus `connect other`) | yes | none | MCP + prompt nudges; unsupported until promoted |
+| Gemini CLI | yes (`settings.json`) | SessionStart, BeforeAgent (prompt), BeforeTool, AfterTool, AfterAgent (stop), SessionEnd, PreCompress in the same `~/.gemini/settings.json` or `<repo>/.gemini/settings.json`; timeouts in ms; no "ask" (an ask is a deny with the reason). Schema from Gemini CLI 0.71.1's bundled hooks reference | hooks |
+| Others (9 connectors, plus `connect other`) | yes | none | MCP + prompt nudges; unsupported until promoted |
 
 Connector config paths live in `crates/automemory-cli/src/commands/connect.rs` (source of truth). Test with `cargo test --workspace`, `cargo bench -p automemory-core --bench perf`.

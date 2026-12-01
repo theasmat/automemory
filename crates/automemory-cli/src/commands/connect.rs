@@ -310,6 +310,18 @@ pub(crate) const CODEX_HOOKS: &[HookSpec] = &[
     ("SessionEnd", None, "session-end"),
 ];
 
+/// Gemini CLI (google-gemini/gemini-cli, 0.26+): its own event names, same `hooks.<Event>[]` shape, timeouts in milliseconds.
+/// BeforeAgent is its prompt hook, AfterAgent its end of turn, PreCompress its compaction.
+pub(crate) const GEMINI_HOOKS: &[HookSpec] = &[
+    ("SessionStart", None, "boot"),
+    ("BeforeAgent", None, "prompt"),
+    ("BeforeTool", Some(".*"), "pre-tool"),
+    ("AfterTool", Some(".*"), "post-tool"),
+    ("AfterAgent", None, "stop"),
+    ("SessionEnd", None, "session-end"),
+    ("PreCompress", None, "pre-compact"),
+];
+
 fn is_automemory_group(group: &serde_json::Value) -> bool {
     group
         .get("hooks")
@@ -340,6 +352,18 @@ pub(crate) fn merge_native_hooks(
     agent: &str,
     specs: &[HookSpec],
 ) -> Result<()> {
+    // Claude Code and Codex read the timeout in seconds.
+    merge_native_hooks_timed(path, exe_path, agent, specs, 5)
+}
+
+/// [`merge_native_hooks`] with the timeout in the agent's own unit (Gemini CLI: milliseconds).
+pub(crate) fn merge_native_hooks_timed(
+    path: &Path,
+    exe_path: &str,
+    agent: &str,
+    specs: &[HookSpec],
+    timeout: u64,
+) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -366,7 +390,7 @@ pub(crate) fn merge_native_hooks(
             "hooks": [{
                 "type": "command",
                 "command": format!("{exe} hook --agent {agent} --event {cli_event} --project auto"),
-                "timeout": 5
+                "timeout": timeout
             }]
         });
         if let Some(m) = matcher {
@@ -849,19 +873,41 @@ pub(crate) fn connect_all(
 }
 
 // ── OpenCode ─────────────────────────────────────────────────────────────────
+/// OpenCode reads `opencode.json` (global under `~/.config/opencode/`, per project under `.opencode/`) and
+/// takes MCP servers from its `mcp` key as `{type: "local", command: [...], environment}`; it ignores an
+/// `mcpServers` block. Older versions wrote that block to `.opencode/config.json`, which OpenCode never read.
+pub(crate) fn opencode_config_path(home: &Path, workspace_root: &Path, global: bool) -> PathBuf {
+    if global {
+        home.join(".config").join("opencode").join("opencode.json")
+    } else {
+        workspace_root.join(".opencode").join("opencode.json")
+    }
+}
+
 pub(crate) fn connect_opencode(
     home: &Path,
     workspace_root: &Path,
     exe_path: &str,
     global: bool,
 ) -> Result<()> {
-    let target_path = if global {
-        home.join(".opencode").join("config.json")
-    } else {
-        workspace_root.join(".opencode").join("config.json")
-    };
-
-    merge_mcp_config(&target_path, exe_path, "opencode")?;
+    let target_path = opencode_config_path(home, workspace_root, global);
+    if let Some(parent) = target_path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut val = read_json_or_empty(&target_path)?;
+    if val.get("$schema").is_none() {
+        val["$schema"] = serde_json::json!("https://opencode.ai/config.json");
+    }
+    if val.get("mcp").is_none() {
+        val["mcp"] = serde_json::json!({});
+    }
+    val["mcp"]["automemory"] = serde_json::json!({
+        "type": "local",
+        "command": [exe_path, "mcp", "--agent", "opencode"],
+        "environment": { "AUTOMEMORY_PROJECT_NAME": "auto" },
+        "enabled": true
+    });
+    write_atomic(&target_path, &serde_json::to_string_pretty(&val)?)?;
 
     let scope_tag = if global { "[GLOBAL]" } else { "[WORKSPACE]" };
     println!(
@@ -943,6 +989,8 @@ pub(crate) fn connect_gemini_cli(
     val["mcpServers"]["automemory"] = automemory_mcp_config(exe_path, "gemini");
 
     write_atomic(&target_path, &serde_json::to_string_pretty(&val)?)?;
+    // Hooks in the same settings file: the prompt digest, topic holds and the guardrails reach Gemini CLI like Claude Code (5 s, in ms).
+    merge_native_hooks_timed(&target_path, exe_path, "gemini", GEMINI_HOOKS, 5000)?;
 
     let scope_tag = if global { "[GLOBAL]" } else { "[WORKSPACE]" };
     println!(

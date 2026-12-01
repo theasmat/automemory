@@ -1,6 +1,7 @@
 //! The nightly tidy: look through the notes for what a person would want to clear out, and put each finding in the Inbox. It never changes a note
 //! by itself: archiving is a person's call, and everything is reversible. Deterministic, no model.
-//!   * the same note twice (near-identical words in one project): keep the better-trusted, older one, offer to archive the other;
+//!   * the same note twice (near-identical words in one project): keep the better-trusted, older one, offer to archive the other, and say
+//!     when one was copied from the other (lineage, M6); near-identical words that say the opposite go to the Inbox as a contradiction;
 //!   * a note that names files that no longer exist in the project: offer to archive it;
 //!   * notes nobody has used for two months: the existing offers (`retrieval::fade`).
 
@@ -19,6 +20,8 @@ const SAME: f64 = 0.8;
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct TidyReport {
     pub duplicates: Vec<(String, String)>,
+    /// Near-repeats that say the opposite: filed for a person to pick, never as repeats.
+    pub contradictions: Vec<(String, String)>,
     pub missing_files: Vec<(String, Vec<String>)>,
     pub unused_offered: usize,
     pub filed: usize,
@@ -86,14 +89,35 @@ pub fn run(db: &Database, project_id: Option<&str>, dry: bool) -> Result<TidyRep
                 continue; // never offer to archive what a person wrote
             }
             done.push(drop.id.as_str());
+            let clip = |m: &Memory| m.summary.chars().take(100).collect::<String>();
+            // Same words, opposite claim: a person picks; it is never offered as a repeat to merge away (M6).
+            let (ta, tb) = (format!("{} {}", a.summary, a.content), format!("{} {}", b.summary, b.content));
+            if crate::lineage::negates(&ta, &tb) || crate::extraction::consolidation::detect_heuristic_contradiction(a, b).is_some() {
+                rep.contradictions.push((keep.id.clone(), drop.id.clone()));
+                file(
+                    db,
+                    format!("contra-{}", drop.id),
+                    drop.project_id.clone(),
+                    "contradiction_resolution",
+                    &drop.id,
+                    format!("These two notes contradict each other: \"{}\" and \"{}\". Which is right? Archive the second?", clip(keep), clip(drop)),
+                    "Approve to archive the second note (restorable), reject to keep both",
+                    &mut rep,
+                    dry,
+                )?;
+                continue;
+            }
             rep.duplicates.push((keep.id.clone(), drop.id.clone()));
+            // A repeat written after reading the other is a copy: one claim, not two sources agreeing (M6).
+            let copied = crate::lineage::root(db, keep) == crate::lineage::root(db, drop);
+            let why = if copied { " It was written from the same source, so it is one claim, not a confirmation." } else { "" };
             file(
                 db,
                 format!("dup-{}", drop.id),
                 drop.project_id.clone(),
                 "duplicate_merge",
                 &drop.id,
-                format!("This note repeats another one: \"{}\" says nearly the same as \"{}\". Archive the repeat?", drop.summary.chars().take(100).collect::<String>(), keep.summary.chars().take(100).collect::<String>()),
+                format!("This note repeats another one: \"{}\" says nearly the same as \"{}\".{why} Archive the repeat?", clip(drop), clip(keep)),
                 "Approve to archive the repeat (restorable), reject to keep both",
                 &mut rep,
                 dry,
@@ -147,7 +171,7 @@ pub fn nightly(db: &Database) -> Option<String> {
     }
     db.sync_kv_set("tidy_at", &now.to_string());
     Some(match run(db, None, false) {
-        Ok(r) => format!("tidy: {} item(s) filed in the Inbox ({} repeats, {} about missing files, {} unused)", r.filed, r.duplicates.len(), r.missing_files.len(), r.unused_offered),
+        Ok(r) => format!("tidy: {} item(s) filed in the Inbox ({} repeats, {} contradictions, {} about missing files, {} unused)", r.filed, r.duplicates.len(), r.contradictions.len(), r.missing_files.len(), r.unused_offered),
         Err(e) => format!("tidy failed: {e}"),
     })
 }
@@ -206,6 +230,39 @@ mod tests {
         note(&db2, "b", "Money stored as integer cents", "Prices and totals are integer cents never floats in every table", MemorySourceKind::User, None);
         let r = run(&db2, None, true).unwrap();
         assert_eq!(r.duplicates, vec![("b".to_string(), "a".to_string())], "the person's note is kept, the agent's repeat is the one offered");
+    }
+
+    #[test]
+    fn a_near_repeat_that_says_the_opposite_goes_to_the_inbox_as_a_contradiction() {
+        let db = Database::open_in_memory().unwrap();
+        note(&db, "a", "Retry the payment webhook on timeout", "The payment webhook handler must retry on a gateway timeout", MemorySourceKind::Agent, None);
+        note(&db, "b", "Do not retry the payment webhook on timeout", "The payment webhook handler must not retry on a gateway timeout", MemorySourceKind::Agent, None);
+        let r = run(&db, None, false).unwrap();
+        assert!(r.duplicates.is_empty(), "never merged as a repeat");
+        assert_eq!(r.contradictions, vec![("a".to_string(), "b".to_string())]);
+        let p: Vec<_> = db.list_pending_proposals(None).unwrap().into_iter().filter(|p| p.proposal_type == "contradiction_resolution").collect();
+        assert_eq!(p.len(), 1);
+        assert!(p[0].description.contains("contradict"), "{}", p[0].description);
+        // never approved in bulk: a person picks the side
+        db.decide_all_proposals(None, None, true).unwrap();
+        assert_eq!(db.get_memory_by_id("b").unwrap().unwrap().status, MemoryStatus::Active);
+        assert!(db.decide_proposal(&p[0].id, true).unwrap());
+        assert_eq!(db.get_memory_by_id("b").unwrap().unwrap().status, MemoryStatus::Archived, "approving archives the side ruled out");
+    }
+
+    #[test]
+    fn a_repeat_copied_from_the_other_is_called_one_claim() {
+        let db = Database::open_in_memory().unwrap();
+        note(&db, "a", "Money is stored as integer cents", "Prices and totals are integer cents, never floats, in every table", MemorySourceKind::Agent, None);
+        db.save_memory_direct(&Memory {
+            metadata: serde_json::json!({ "derived_from": ["a"] }),
+            ..db.get_memory_by_id("a").unwrap().map(|mut m| { m.id = "b".into(); m.summary = "Money stored as integer cents".into(); m.created_at = Utc::now(); m }).unwrap()
+        })
+        .unwrap();
+        run(&db, None, false).unwrap();
+        let p = db.list_pending_proposals(None).unwrap();
+        let dup = p.iter().find(|p| p.proposal_type == "duplicate_merge").expect("filed");
+        assert!(dup.description.contains("one claim, not a confirmation"), "{}", dup.description);
     }
 
     #[test]

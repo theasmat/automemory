@@ -29,6 +29,11 @@ impl McpServer {
     }
 
     /// What the agent called itself when it connected.
+    /// The agent disconnected: free the decision topics this connection held.
+    pub fn release_holds(&self) {
+        self.registry.release_holds();
+    }
+
     pub fn client_name(&self) -> Option<String> {
         self.registry.client_name()
     }

@@ -50,23 +50,11 @@ const STAMPED: &[&str] = &[
     "memory.save", "memory.propose", "trace.save", "failure.save", "task.create", "task.next", "task.submit",
 ];
 
-/// One name per agent however it spells itself: `claude-code`, `Claude Code` and `claude` are `claude`; `antigravity`, `jetski` and `agy` are `agy`.
-pub fn canonical_agent(name: &str) -> String {
-    let n = name.trim().to_lowercase().replace(['_', ' '], "-");
-    let has = |w: &[&str]| w.iter().any(|x| n.contains(x));
-    if has(&["claude"]) {
-        "claude".into()
-    } else if has(&["antigravity", "jetski", "agy"]) {
-        "agy".into()
-    } else if has(&["codex"]) {
-        "codex".into()
-    } else if has(&["cursor"]) {
-        "cursor".into()
-    } else if n.is_empty() {
-        n
-    } else {
-        n.chars().take(40).collect()
-    }
+pub use automemory_core::actor::canonical_agent;
+
+/// Whether decision topics are held by the session that recorded them (`[coordination] topic_holds`, on by default).
+fn holds_on() -> bool {
+    automemory_core::config::GlobalConfig::load().map(|g| g.coordination.topic_holds).unwrap_or(true)
 }
 
 pub struct ToolRegistry {
@@ -79,6 +67,8 @@ pub struct ToolRegistry {
     connection: String,
     /// Tests: behave as a server started outside any workspace (in "/" or the home folder).
     assume_outside_workspace: bool,
+    /// When this connection last said it is alive (topic holds lapse after a long silence, `HOLD_IDLE_SECS`).
+    seen: std::sync::Mutex<Option<std::time::Instant>>,
 }
 
 /// Progressive disclosure: the same rows without the note bodies, so an agent can scan many cheaply and `memory.get` the few it needs.
@@ -179,11 +169,16 @@ pub(crate) fn recall_via(
                         "rank": rank,
                         "tags": m.tags,
                         "label": if tier > TrustTier::UserStatement {
-                            format!("unverified: written by {}, not checked by a person or a test", m.metadata.get("saved_by").and_then(|v| v.as_str()).unwrap_or("an agent"))
+                            let copied = match automemory_core::lineage::parents_of(&m).first() {
+                                Some(p) => format!(", written after reading {p} (a copy, not a second source)"),
+                                None => String::new(),
+                            };
+                            format!("unverified: written by {}, not checked by a person or a test{copied}", m.metadata.get("saved_by").and_then(|v| v.as_str()).unwrap_or("an agent"))
                         } else {
                             String::new()
                         },
                         "saved_by": m.metadata.get("saved_by"),
+                        "derived_from": m.metadata.get("derived_from"),
                     })
                 })
                 .collect();
@@ -228,6 +223,7 @@ impl ToolRegistry {
             client: std::sync::Mutex::new(None),
             connection: format!("conn-{}", uuid::Uuid::now_v7().simple()),
             assume_outside_workspace: false,
+            seen: std::sync::Mutex::new(None),
         }
     }
 
@@ -240,6 +236,20 @@ impl ToolRegistry {
 
     pub fn client_name(&self) -> Option<String> {
         self.client.lock().unwrap().clone()
+    }
+
+    /// This connection is alive: keeps the decision topics it holds (written at most once a minute).
+    fn heartbeat(&self) {
+        let mut seen = self.seen.lock().unwrap();
+        if seen.is_none_or(|t| t.elapsed() >= std::time::Duration::from_secs(60)) {
+            *seen = Some(std::time::Instant::now());
+            self.db.mcp_seen(&self.connection);
+        }
+    }
+
+    /// The agent disconnected: the decision topics this connection held are free at once.
+    pub fn release_holds(&self) {
+        self.db.release_holds(Some(&self.connection), None);
     }
 
     /// Who this server speaks for: the configured agent, else the client's own name, else nobody known.
@@ -276,14 +286,35 @@ impl ToolRegistry {
                     a["agent"] = Value::String(me);
                 }
             }
+            (None, Some(c)) if automemory_core::db::queries::decisions::is_person_author(&c) => {
+                // Only a person at a terminal or behind the password is "human" (or "room"); an MCP caller is always an agent.
+                let me = self.agent_name().filter(|n| !automemory_core::db::queries::decisions::is_person_author(n)).unwrap_or_else(|| "agent".into());
+                let _ = self.db.log_audit("mcp.agent_mismatch", "mcp", &me, &json!({ "tool": name, "claimed": c, "stamped": me }));
+                a["agent"] = Value::String(me);
+            }
             (None, Some(_)) => {}
         }
         a
     }
 
-    /// The tools an agent is shown.
+    /// The tools an agent is shown. Antigravity's CLI drops any tool whose name is not `^[a-zA-Z0-9_-]{1,64}$` (1.5.20 rejected every
+    /// AutoMemory tool), so it is shown `decision_record` for `decision.record`; `call_tool` takes either spelling from anyone.
     pub fn list_tools(&self) -> Vec<ToolDefinition> {
-        self.all_tools()
+        let mut tools = self.all_tools();
+        if self.agent_name().as_deref() == Some("agy") {
+            for t in &mut tools {
+                t.name = t.name.replace('.', "_");
+            }
+        }
+        tools
+    }
+
+    /// `decision_record` -> `decision.record`; a dotted or unknown name is returned as it is.
+    fn dotted(&self, name: &str) -> String {
+        if name.contains('.') {
+            return name.to_string();
+        }
+        self.all_tools().into_iter().map(|t| t.name).find(|n| n.replace('.', "_") == name).unwrap_or_else(|| name.to_string())
     }
 
     fn all_tools(&self) -> Vec<ToolDefinition> {
@@ -699,7 +730,7 @@ impl ToolRegistry {
             },
             ToolDefinition {
                 name: "decision.record".to_string(),
-                description: "Record an architectural decision with rationale, alternatives, and dissent. Supersedes prior active decision on the same topic while preserving history.".to_string(),
+                description: "Record an architectural decision with rationale, alternatives, and dissent. Supersedes the active decision on the same topic while preserving history; a decision a person made, or one another agent's live session holds (the session that recorded it, while it works), is not superseded: yours becomes a proposal (status \"proposed\") for the holder and the Inbox.".to_string(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
@@ -975,6 +1006,8 @@ impl ToolRegistry {
     }
 
     pub fn call_tool(&self, name: &str, arguments: &Value) -> ToolCallResult {
+        let name = &self.dotted(name);
+        let name = name.as_str();
         if let Some((_, instead)) = REMOVED.iter().find(|(n, _)| *n == name) {
             return ToolCallResult::error(format!("{name} was removed. Use {instead}."));
         }
@@ -984,6 +1017,7 @@ impl ToolRegistry {
     /// Runs a tool by name. The merged tools (`memory.search {scope}`, `memory.list {view}`, `continuity.brief {action: handoff}`) call the
     /// private handlers of the names in REMOVED through here; agents cannot reach those names directly.
     fn dispatch(&self, name: &str, arguments: &Value) -> ToolCallResult {
+        self.heartbeat();
         let stamped = self.stamp(name, arguments);
         let arguments = &stamped;
         let mut args = arguments.clone();
@@ -1582,6 +1616,12 @@ impl ToolRegistry {
                 if let Some(who) = arguments.get("agent").and_then(|v| v.as_str()) {
                     metadata_map.insert("saved_by".to_string(), json!(who));
                 }
+                // Lineage (M6): the notes this connection recalled that the new one resembles are its sources; a copy of an
+                // untrusted note stays untrusted, and repeats from one source are never two confirmations.
+                metadata_map.remove("derived_from");
+                let sources = automemory_core::lineage::sources(&self.db, &self.connection, &summary, &content);
+                automemory_core::lineage::stamp(&mut metadata_map, &sources);
+                let derived_from: Vec<String> = sources.iter().map(|m| m.id.clone()).collect();
                 // Write policy: a note the repository already shows is kept out of recall as a candidate, with the reason, and a person can promote it.
                 let derivable = automemory_core::write_policy::derivable(mem_type, &summary, &content);
                 if let Some(why) = derivable {
@@ -1612,6 +1652,10 @@ impl ToolRegistry {
                     Ok(_) if derivable.is_some() => ToolCallResult::json(&json!({
                         "saved": true, "id": mem.id, "status": "candidate",
                         "note": format!("Kept out of recall: this {}. Save what the code cannot show: decisions and why, constraints, gotchas, failures with their fixes.", derivable.unwrap_or_default()),
+                    })),
+                    Ok(_) if !derived_from.is_empty() => ToolCallResult::json(&json!({
+                        "saved": true, "id": mem.id, "derived_from": derived_from,
+                        "note": "Recorded as written from notes you recalled: readers see it as a copy, not a second source. Cite a test, a file or a command if you checked it yourself.",
                     })),
                     Ok(_) => ToolCallResult::json(&json!({ "saved": true, "id": mem.id })),
                     Err(e) => ToolCallResult::error(format!("Failed to save memory: {}", e)),
@@ -2057,7 +2101,7 @@ impl ToolRegistry {
                     })
                     .unwrap_or_default();
 
-                match self.db.record_decision(DecisionRecordArgs {
+                match self.db.record_decision_held(DecisionRecordArgs {
                     project_id,
                     topic,
                     decision,
@@ -2067,7 +2111,7 @@ impl ToolRegistry {
                     agent,
                     symbols: &symbols,
                     evidence: &evidence,
-                }) {
+                }, holds_on().then_some(self.connection.as_str())) {
                     Ok(rec) => {
                         // The decision is about these symbols: remember their hashes so a later change to one marks the note changed.
                         if !symbols.is_empty() {
@@ -2079,6 +2123,22 @@ impl ToolRegistry {
                                     .collect();
                                 let _ = self.db.set_decision_symbol_hashes(&rec.id, &hashes);
                             }
+                        }
+                        // A person's decision stands: the agent's was kept as a proposal for that person, not put in force.
+                        if rec.status == automemory_core::models::DecisionStatus::Superseded {
+                            let standing = rec.superseded_by.as_deref().and_then(|id| self.db.get_decision_by_id(id).ok().flatten());
+                            let by_person = standing.as_ref().is_none_or(|d| automemory_core::db::queries::decisions::is_person_author(&d.agent));
+                            let next_action = if by_person {
+                                format!("A person decided '{}', so your decision was not put in force: it waits in their Inbox for approval. Keep following the decision in force; tell the user you proposed a change and why.", rec.topic)
+                            } else {
+                                format!("Another agent's live session ({}) holds '{}', so your decision was not put in force while it works: it is told at its next prompt and waits in the Inbox for a person. Keep following the decision in force; tell the user you proposed a change and why.", standing.as_ref().map(|d| d.agent.as_str()).unwrap_or("agent"), rec.topic)
+                            };
+                            return ToolCallResult::json(&json!({
+                                "status": "proposed",
+                                "decision": rec,
+                                "in_force": standing,
+                                "next_action": next_action,
+                            }));
                         }
                         // A decision that walks back into something the brief rules out is flagged for a person (never blocked).
                         let warnings = self.db.flag_ruled_out_conflicts(&rec).unwrap_or_default();
@@ -2703,6 +2763,26 @@ mod cap_tests {
         assert!(r.content[0].text.contains("candidate") && r.content[0].text.contains("repository already shows"), "{}", r.content[0].text);
         let kept = reg.call_tool("memory.save", &json!({"content": "never floats for money", "summary": "Money is integer cents", "type": "fact"}));
         assert!(!kept.content[0].text.contains("candidate"));
+    }
+
+    #[test]
+    fn antigravity_is_shown_names_its_cli_accepts_and_either_spelling_works() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let valid = |n: &str| !n.is_empty() && n.len() <= 64 && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+        let agy = ToolRegistry::with_identity(db.clone(), Some("agy".into()));
+        let names: Vec<String> = agy.list_tools().into_iter().map(|t| t.name).collect();
+        assert!(names.iter().all(|n| valid(n)), "{names:?}");
+        assert!(names.contains(&"decision_record".to_string()));
+        let mut uniq = names.clone();
+        uniq.sort();
+        uniq.dedup();
+        assert_eq!(uniq.len(), names.len(), "no two tools collapse to one name");
+        let claude = ToolRegistry::with_identity(db.clone(), Some("claude".into()));
+        assert!(claude.list_tools().iter().any(|t| t.name == "decision.record"), "other agents keep the dotted names");
+        let r = agy.call_tool("decision_record", &json!({"topic": "t", "decision": "d", "reason": "because it is so"}));
+        assert!(!r.is_error.unwrap_or(false), "{r:?}");
+        let got = claude.call_tool("decision_get", &json!({"topic": "t"}));
+        assert!(got.content[0].text.contains("\"decision\": \"d\""), "{got:?}");
     }
 
     #[test]

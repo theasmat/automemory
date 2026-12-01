@@ -29,6 +29,8 @@ run "git backup (setup, restore, status)" python3 tests/scenarios/git_backup.py
 run "automatic backup flush" python3 tests/scenarios/backup_flush.py
 run "unregistered folder isolation"      python3 tests/scenarios/unregistered_folder.py
 run "long task across two agents"   python3 tests/scenarios/long_task.py
+run "since your last prompt digest"  python3 tests/scenarios/since_last_prompt.py
+run "decision topic ownership"       python3 tests/scenarios/topic_hold.py
 run "reset all data"                python3 tests/scenarios/reset.py
 run "agent name from process chain" python3 tests/scenarios/agent_name.py
 run "nightly tidy"                  python3 tests/scenarios/tidy.py
@@ -69,6 +71,8 @@ run "guided tour and demo"            python3 tests/scenarios/tour.py
 run "dashboard pages in a browser"    "$( [ -x tests/ui/.venv/bin/python ] && echo tests/ui/.venv/bin/python || echo python3 )" tests/ui/smoke.py
 run "dashboard UI contrast"           python3 tests/ui/contrast.py
 run "eval harness maths"              python3 tests/eval/run_eval.py selftest
+run "multi-agent eval pairs + maths"  python3 tests/eval/multi_agent.py selftest
+run "multi-agent eval arm mechanics"  python3 tests/eval/multi_agent.py mechanics
 if [ "$QUICK" = 0 ]; then
   run "CodeIntel smoke (real engine)" python3 tests/codeintel/smoke.py
   run "hook latency"                  python3 tests/perf/hook_p95.py 200 50

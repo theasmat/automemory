@@ -189,7 +189,13 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
         // other agents hold, and the boot context on the first step only.
         spawn_background_sync(&db);
         if agy_style(agent) {
+            if let Some(t) = prompt_text(&raw_payload) {
+                automemory_core::baton::remember_prompt(&db, &session_id, t, &home_dir());
+            }
             let mut parts = db.drain_notes(&session_id);
+            if global_cfg.coordination.since_digest {
+                parts.extend(automemory_core::since::since_last_prompt(&db, effective_project_id, &session_id, agent));
+            }
             parts.extend(db.room_lines_for(effective_project_id, &session_id, agent));
             let first_step = raw_payload.get("invocationNum").and_then(|v| v.as_i64()) == Some(0);
             if first_step {
@@ -219,7 +225,7 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
             .assemble_context(effective_project_id, None, 2000)
             .unwrap_or_default();
         if !ctx.trim().is_empty() {
-            if native_hook_style(agent) {
+            if native_hook_style(agent) || gemini_style(agent) {
                 emit!("{}", native_context("SessionStart", &ctx));
             } else {
                 emit!(
@@ -240,8 +246,18 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
     // ── Pending-work nudge: only speaks when something is assigned ─────────
     if canonical == Some(CanonicalEvent::UserPromptSubmit) {
         spawn_background_sync(&db);
+        // The session's goal for whoever continues it: its first prompt, and its latest one (scrubbed, local until a hand-off).
+        if let Some(t) = prompt_text(&raw_payload) {
+            automemory_core::baton::remember_prompt(&db, &session_id, t, &home_dir());
+        }
         let mut parts: Vec<String> = [
             resume_once(&db, effective_project_id, &session_id, &dir_of(&project_ref.root_path)),
+            // What other sessions decided or noted since this one's last prompt, before its next edit.
+            global_cfg
+                .coordination
+                .since_digest
+                .then(|| automemory_core::since::since_last_prompt(&db, effective_project_id, &session_id, agent))
+                .flatten(),
             pending_work_nudge(&db, effective_project_id, &session_id),
         ]
         .into_iter()
@@ -255,6 +271,8 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
         parts.extend(db.room_lines_for(effective_project_id, &session_id, agent));
         if parts.is_empty() {
             emit!("{{}}");
+        } else if gemini_style(agent) {
+            emit!("{}", native_context("BeforeAgent", &parts.join(" ")));
         } else if native_hook_style(agent) {
             emit!("{}", native_context("UserPromptSubmit", &parts.join(" ")));
         } else {
@@ -333,9 +351,10 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
                 native_gate_output(gate_event, merged.decision, &merged.reason)
             );
         } else {
-            // Antigravity accepts allow / ask / deny (not "warn"); a reason rides along.
+            // Antigravity accepts allow / ask / deny (not "warn"); a reason rides along. Gemini CLI has no "ask": it is denied with the reason.
             let decision = match merged.decision {
                 GateDecision::Warn => GateDecision::Allow,
+                GateDecision::Ask if gemini_style(agent) => GateDecision::Deny,
                 d => d,
             };
             if merged.reason.is_empty() {
@@ -372,6 +391,18 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
     );
     let _ = db.append_event(&normalized_event);
 
+    // A decision this session recorded through MCP holds its topic for this session (the MCP server took the hold, not knowing the session).
+    if canonical == Some(CanonicalEvent::PostToolUse) {
+        if let Some(t) = normalized_event.tool.as_ref().filter(|t| {
+            let n = t.name.to_lowercase();
+            n.contains("decision") && n.contains("record")
+        }) {
+            if let Some(topic) = t.input.as_ref().and_then(|i| i.get("topic")).and_then(|v| v.as_str()) {
+                db.link_hold(effective_project_id, topic, agent, &session_id);
+            }
+        }
+    }
+
     // A compaction summarises the conversation and can drop what the session was told at its start (the brief, the decisions, who holds
     // which file). Forgetting that it was shown makes the next prompt hand the resume pack over again.
     if canonical == Some(CanonicalEvent::PreCompact) {
@@ -390,8 +421,9 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
         }
     }
 
-    // The session is over: its files are free for other agents at once.
+    // The session is over: its files and decision topics are free for other agents at once.
     if canonical == Some(CanonicalEvent::SessionEnd) {
+        db.release_holds(None, Some(&session_id));
         maybe_handoff(&db, effective_project_id, &session_id, agent, &root_dir());
         spawn_background_sync(&db);
         emit!("{{}}");
@@ -498,6 +530,7 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
     ) {
         match post_note {
             Some(n) if native_hook_style(agent) => emit!("{}", native_context("PostToolUse", &n)),
+            Some(n) if gemini_style(agent) => emit!("{}", native_context("AfterTool", &n)),
             // Antigravity's PostToolUse output must be {}: keep the note for its next PreInvocation.
             Some(n) => {
                 db.push_note(&session_id, &n);
@@ -668,6 +701,19 @@ fn resume_once(db: &Database, project_id: Option<&str>, session_id: &str, cwd: &
     }
 }
 
+/// The user's prompt in a prompt hook's payload: `prompt` (Claude Code, Codex, Gemini CLI's BeforeAgent), `lastUserInput` (Antigravity's
+/// PreInvocation, checked with agy on 30 Nov 2026) or the names other agents use.
+fn prompt_text(payload: &Value) -> Option<&str> {
+    ["prompt", "lastUserInput", "user_prompt", "userPrompt", "userInput"]
+        .iter()
+        .find_map(|k| payload.get(*k).and_then(|v| v.as_str()))
+        .filter(|t| !t.trim().is_empty())
+}
+
+fn home_dir() -> PathBuf {
+    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default()
+}
+
 /// A session that changed files leaves a hand-off for whoever continues (on any machine).
 fn maybe_handoff(db: &Database, project_id: Option<&str>, session_id: &str, agent: &str, cwd: &Path) {
     if session_id == "unknown-session" {
@@ -699,6 +745,12 @@ fn native_hook_style(agent: &str) -> bool {
     )
 }
 
+/// Gemini CLI: `hookSpecificOutput.additionalContext` like Claude Code, under its own event names, and a flat
+/// `{"decision": "allow" | "deny"}` before a tool (no "ask").
+fn gemini_style(agent: &str) -> bool {
+    matches!(agent.to_ascii_lowercase().as_str(), "gemini" | "gemini-cli")
+}
+
 /// Antigravity (`agy`) has its own hook schema, documented at antigravity.google/docs/hooks.
 fn agy_style(agent: &str) -> bool {
     matches!(agent.to_ascii_lowercase().as_str(), "agy" | "antigravity")
@@ -709,7 +761,9 @@ fn agy_injection(parts: &[String]) -> Value {
     if parts.is_empty() {
         return json!({});
     }
-    json!({ "injectSteps": [{ "ephemeralMessage": format!("[AutoMemory] {}", parts.join(" ")) }] })
+    // One prefix: a part such as the prompt digest may already carry it ("[AutoMemory] [AutoMemory] Since ..." before).
+    let body: Vec<&str> = parts.iter().map(|p| p.trim_start_matches("[AutoMemory] ")).collect();
+    json!({ "injectSteps": [{ "ephemeralMessage": format!("[AutoMemory] {}", body.join(" ")) }] })
 }
 
 /// `hookSpecificOutput` carrying extra model-visible context.
@@ -1434,6 +1488,19 @@ mod native_hook_tests {
     }
 
     #[test]
+    fn gemini_cli_is_told_in_its_own_schema() {
+        assert!(gemini_style("gemini") && gemini_style("Gemini-CLI") && !gemini_style("agy") && !native_hook_style("gemini"));
+        let out = native_context("BeforeAgent", "x");
+        assert_eq!(out["hookSpecificOutput"]["additionalContext"], "x");
+        assert_eq!(fail_open_output("gemini", "pre-tool"), json!({"decision": "allow"}));
+        assert_eq!(fail_open_output("gemini", "prompt"), json!({}));
+        assert_eq!(prompt_text(&json!({"prompt": "fix the bug"})), Some("fix the bug"));
+        assert_eq!(prompt_text(&json!({"hookEventName": "PreInvocation", "lastUserInput": "add codes", "invocationNum": 0})), Some("add codes"));
+        assert_eq!(prompt_text(&json!({"prompt": "  "})), None);
+        assert_eq!(prompt_text(&json!({"toolName": "x"})), None);
+    }
+
+    #[test]
     fn antigravity_gets_only_fields_its_schema_accepts() {
         assert!(agy_style("agy") && !agy_style("claude"));
         assert_eq!(agy_injection(&[]), json!({}));
@@ -1462,5 +1529,13 @@ mod native_hook_tests {
         assert!(has_unique_step_id(r#"{"session_id":"s","tool_use_id":"toolu_1"}"#));
         assert!(!has_unique_step_id(r#"{"session_id":"s","tool_name":"Edit"}"#));
         assert!(!has_unique_step_id("not json"));
+    }
+
+    #[test]
+    fn agy_injection_names_automemory_once() {
+        let v = agy_injection(&["[AutoMemory] Since your last prompt, other sessions changed: x.".to_string(), "Boot note.".to_string()]);
+        let msg = v["injectSteps"][0]["ephemeralMessage"].as_str().unwrap();
+        assert_eq!(msg, "[AutoMemory] Since your last prompt, other sessions changed: x. Boot note.");
+        assert_eq!(agy_injection(&[]), json!({}));
     }
 }

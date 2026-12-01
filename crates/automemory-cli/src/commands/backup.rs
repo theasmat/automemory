@@ -145,6 +145,10 @@ pub fn tidy(dry_run: bool) -> Result<()> {
     for (keep, drop) in r.duplicates.iter().take(5) {
         println!("    {drop} repeats {keep}");
     }
+    println!("  {} pair(s) of notes that contradict each other", r.contradictions.len());
+    for (a, b) in r.contradictions.iter().take(5) {
+        println!("    {b} contradicts {a}");
+    }
     println!("  {} note(s) about files that no longer exist", r.missing_files.len());
     for (id, files) in r.missing_files.iter().take(5) {
         println!("    {id}: {}", files.iter().take(3).cloned().collect::<Vec<_>>().join(", "));

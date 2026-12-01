@@ -1,7 +1,6 @@
 //! Picking up where you left off: a short resume pack for a new session (same machine or another)
 //! and the hand-off baton written when a session ends.
 
-use crate::baton::build_packet;
 use crate::db::Database;
 use crate::models::{Baton, DecisionStatus, MemoryStatus};
 use chrono::{DateTime, Utc};
@@ -97,7 +96,8 @@ pub fn build_handoff(
     cwd: &Path,
     note: Option<&str>,
 ) -> anyhow::Result<Baton> {
-    let mut packet = build_packet(db, project_id, session_id, agent, note)?;
+    let checkout = git(cwd, &["rev-parse", "--show-toplevel"]);
+    let mut packet = crate::baton::build_packet_in(db, project_id, session_id, agent, note, checkout.as_deref())?;
     packet.push_str(&format!("\nDevice: {}", device_label(db)));
     if let Some(state) = git_state(cwd) {
         packet.push_str(&format!("\nRepository: {state}"));
@@ -273,6 +273,22 @@ mod tests {
         assert!(pack.len() <= RESUME_CHAR_BUDGET + 4);
         // The session that wrote it is not told about itself.
         assert!(build_resume(&db, None, "s1", &dir).is_none_or(|p| !p.contains("Last hand-off")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_new_session_is_told_what_the_last_one_was_asked_to_do() {
+        let dir = std::env::temp_dir().join(format!("am-resume-goal-{}", std::process::id()));
+        repo(&dir);
+        let db = Database::open_in_memory().unwrap();
+        let task = "We are adding discount codes in three steps: (1) shop/discounts.py, (2) Cart.apply_code, (3) unknown codes raise \
+                    ValueError. When you get to step 3: never return None. Do only step 1 now.";
+        crate::baton::remember_prompt(&db, "s1", task, Path::new("/nonexistent-home"));
+        build_handoff(&db, None, "s1", "claude", &dir, None).unwrap();
+        let pack = build_resume(&db, None, "s2", &dir).expect("a new session sees the hand-off");
+        // The whole task, decision included, reaches the next session, inside the pack's budget.
+        assert!(pack.contains("goal (the user's words): We are adding discount codes") && pack.contains("never return None"), "{pack}");
+        assert!(pack.len() <= RESUME_CHAR_BUDGET + 4);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

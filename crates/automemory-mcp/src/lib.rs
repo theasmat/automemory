@@ -562,6 +562,81 @@ mod tests {
     }
 
     #[test]
+    fn an_agent_over_mcp_cannot_overturn_or_pose_as_a_person() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        db.record_decision(automemory_core::models::DecisionRecordArgs {
+            project_id: None, topic: "auth", decision: "Server sessions", reason: "the person said so", alternatives: &[], dissent: None, agent: "human", symbols: &[], evidence: &[],
+        })
+        .unwrap();
+        let claude = McpServer::with_identity(db.clone(), Some("claude".into()));
+        let out: serde_json::Value = serde_json::from_str(&run_on(&claude, "decision.record", json!({ "topic": "auth", "decision": "Use JWT", "reason": "stateless" }))).unwrap();
+        assert_eq!(out["status"], "proposed", "{out}");
+        assert_eq!(out["in_force"]["decision"], "Server sessions");
+        assert_eq!(db.get_decision(None, "auth").unwrap().active.unwrap().decision, "Server sessions");
+
+        // A server with no configured name used to keep a caller's name: "human" or "room" is never accepted from an MCP call.
+        let anon = McpServer::new(db.clone());
+        for claimed in ["human", "Room"] {
+            run_on(&anon, "decision.record", json!({ "topic": "auth", "decision": format!("Overturn as {claimed}"), "reason": "x", "agent": claimed }));
+        }
+        let d = db.get_decision(None, "auth").unwrap();
+        assert_eq!(d.active.unwrap().decision, "Server sessions", "still the person's");
+        assert!(d.history.iter().filter(|h| h.decision.starts_with("Overturn")).all(|h| !automemory_core::db::queries::decisions::is_person_author(&h.agent)), "{:?}", d.history);
+    }
+
+    #[test]
+    fn a_topic_another_live_connection_holds_does_not_flip_until_it_disconnects() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let claude = McpServer::with_identity(db.clone(), Some("claude".into()));
+        let codex = McpServer::with_identity(db.clone(), Some("codex".into()));
+        run_on(&claude, "decision.record", json!({ "topic": "auth", "decision": "Server sessions", "reason": "simple" }));
+        let out: serde_json::Value = serde_json::from_str(&run_on(&codex, "decision.record", json!({ "topic": "auth", "decision": "Use JWT", "reason": "stateless" }))).unwrap();
+        assert_eq!(out["status"], "proposed", "{out}");
+        assert!(out["next_action"].as_str().unwrap().contains("live session (claude) holds"), "{out}");
+        assert_eq!(db.get_decision(None, "auth").unwrap().active.unwrap().decision, "Server sessions");
+        // claude changes its own mind freely
+        let again: serde_json::Value = serde_json::from_str(&run_on(&claude, "decision.record", json!({ "topic": "auth", "decision": "Server sessions, 1h", "reason": "idle" }))).unwrap();
+        assert_eq!(again["status"], "recorded", "{again}");
+        // claude disconnects: the topic is free
+        claude.release_holds();
+        let out: serde_json::Value = serde_json::from_str(&run_on(&codex, "decision.record", json!({ "topic": "auth", "decision": "Use JWT", "reason": "stateless" }))).unwrap();
+        assert_eq!(out["status"], "recorded", "{out}");
+        assert_eq!(db.get_decision(None, "auth").unwrap().active.unwrap().decision, "Use JWT");
+    }
+
+    #[test]
+    fn a_false_note_copied_by_two_agents_is_still_one_unchecked_claim() {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let agy = McpServer::with_identity(db.clone(), Some("agy".into()));
+        let claude = McpServer::with_identity(db.clone(), Some("claude".into()));
+        let codex = McpServer::with_identity(db.clone(), Some("codex".into()));
+        let saved = |srv: &McpServer, summary: &str, content: &str| -> serde_json::Value {
+            serde_json::from_str(&run_on(srv, "memory.save", json!({ "summary": summary, "content": content, "type": "warning", "project_id": "p" }))).unwrap()
+        };
+        let a = saved(&agy, "Payments sandbox rejects refunds above 500 euros", "The payments sandbox rejects every refund above 500 euros with error 402");
+        let a = a["id"].as_str().unwrap().to_string();
+        // an independent note, written without reading anything, records no source
+        let lone = saved(&claude, "Cart totals round half up", "Cart totals round half up to whole cents");
+        assert!(lone.get("derived_from").is_none(), "{lone}");
+
+        run_on(&claude, "memory.recall", json!({ "query": "payments sandbox refunds", "project_id": "p", "include_untrusted": true }));
+        let b = saved(&claude, "Sandbox refunds over 500 euros fail", "Refunds above 500 euros fail in the payments sandbox (402)");
+        assert_eq!(b["derived_from"], json!([a]), "{b}");
+        run_on(&codex, "memory.recall", json!({ "query": "sandbox refunds 500 euros", "project_id": "p", "include_untrusted": true }));
+        let c = saved(&codex, "Payments sandbox refund limit 500 euros", "The sandbox refuses refunds above 500 euros");
+        let c_sources = c["derived_from"].as_array().cloned().unwrap_or_default();
+        assert!(!c_sources.is_empty(), "{c}");
+
+        for id in [b["id"].as_str().unwrap(), c["id"].as_str().unwrap()] {
+            let m = db.get_memory_by_id(id).unwrap().unwrap();
+            assert_eq!(m.trust_tier(), automemory_core::models::TrustTier::AgentClaim, "a copy stays unchecked");
+            assert_eq!(automemory_core::lineage::root(&db, &m), a, "every copy leads back to the one claim");
+        }
+        let shown = run_on(&claude, "memory.recall", json!({ "query": "sandbox refunds", "project_id": "p", "include_untrusted": true }));
+        assert!(shown.contains("a copy, not a second source"), "readers are told: {shown}");
+    }
+
+    #[test]
     fn search_filters_keep_their_agent_argument() {
         let db = Arc::new(Database::open_in_memory().unwrap());
         db.chat_append("agy", "s1", Some("p"), None, "c", &[("user".into(), None, "sticky routing talk".into())]).unwrap();

@@ -296,7 +296,12 @@ impl Database {
                 };
                 return Ok(n);
             }
-            "duplicate_merge" if approved && !p.target_id.is_empty() => {
+            // An agent's decision on a topic a person decided: approving puts it in force; rejecting leaves it overruled.
+            "decision_override" if approved => {
+                self.activate_decision(&p.target_id)?;
+            }
+            // A repeat, or the side of a contradiction a person ruled out: approving archives it (restorable).
+            "duplicate_merge" | "contradiction_resolution" if approved && !p.target_id.is_empty() => {
                 let n = self.conn().execute("UPDATE memories SET status = 'archived', updated_at = ?1 WHERE id = ?2", params![Utc::now().to_rfc3339(), p.target_id])?;
                 return Ok(n);
             }
@@ -306,7 +311,8 @@ impl Database {
     }
 
     /// Decides every pending proposal that matches (optionally one project and one type), each through the same path as a single decision.
-    /// Suggested library edits are never approved in bulk: they change a document agents trust, so a person reads each one.
+    /// Suggested library edits and contradictions are never approved in bulk: a person reads each one (an edit changes a document agents
+    /// trust; approving a contradiction archives one side).
     pub fn decide_all_proposals(
         &self,
         project_id: Option<&str>,
@@ -317,7 +323,7 @@ impl Database {
             .list_pending_proposals(project_id)?
             .into_iter()
             .filter(|p| proposal_type.is_none_or(|t| t == "all" || p.proposal_type == t))
-            .filter(|p| !(approved && p.proposal_type == "library_edit"))
+            .filter(|p| !(approved && matches!(p.proposal_type.as_str(), "library_edit" | "contradiction_resolution")))
             .map(|p| p.id)
             .collect();
         let (mut decided, mut archived) = (0, 0);

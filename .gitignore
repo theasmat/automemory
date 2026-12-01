@@ -21,6 +21,8 @@ clients/web/dist/
 *.db
 *.db-wal
 *.db-shm
+# test fixtures are synthetic databases the tests read; they must be in the repository
+!tests/continuity/fixtures/**/*.db
 *.log
 
 # OS files

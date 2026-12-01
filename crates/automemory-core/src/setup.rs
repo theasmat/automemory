@@ -229,13 +229,9 @@ fn has_connected_agent(home: &Path, cwd: &Path, ob: &onboarding::OnboardingState
             }
         }
     }
-    if home.join(".gemini/config/plugins/automemory").exists()
+    home.join(".gemini/config/plugins/automemory").exists()
         || home.join(".gemini/config/skills/automemory").exists()
         || home.join(".gemini/antigravity-cli/skills/automemory").exists()
-    {
-        return true;
-    }
-    false
 }
 
 fn has_instruction_files(cwd: &Path, ob: &onboarding::OnboardingState) -> bool {

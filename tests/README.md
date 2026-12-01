@@ -24,6 +24,8 @@ specific binary; otherwise the release build, then the debug build, is used.
 | Guardrail table | `python3 tests/guardrails/run.py` | What is blocked, what only warns, what must pass (false positives and bypasses live here) |
 | Tracewise companion | `python3 tests/scenarios/companion.py` | The nested hook with a fake `tracewise` (deny, timeout, wrong API, notices, off) and, when built, the real one: second session refused by Tracewise's lock, released at Stop |
 | Session lifecycle | `python3 tests/scenarios/session_lifecycle.py` | Stop leaves a checkpoint memory for sessions that edited files |
+| Since your last prompt | `python3 tests/scenarios/since_last_prompt.py` | Codex's decision reaches a running Claude session at its next prompt, once, and Antigravity at its next step; a decision Claude read and Codex changed is named first; another session's edit to a file Claude read is told; a quiet project adds nothing; prompt hook p95 |
+| Decision topic ownership | `python3 tests/scenarios/topic_hold.py` | A live Claude MCP connection holds the topic it decided: Codex's decision becomes a proposal, Claude's stays in force, Claude's next prompt and the Inbox get the proposal; free again once Claude disconnects |
 | Registration + hook robustness | `python3 tests/scenarios/registration.py` | `connect` for Antigravity/Claude/Codex then `disconnect all --everywhere` leaves nothing and keeps the user's files; a hook registered twice answers once; hooks never fail (corrupt database, empty or garbage input) |
 | Human password gate | `python3 tests/scenarios/human_gate.py` | With a password set, agents cannot decide proposals or change rules (MCP and CLI) |
 | Optional LLM helper | `python3 tests/scenarios/llm_helper.py` | Off by default; cloud refused without consent; suggestions land as pending proposals only; reruns skip judged pairs; injection replies create nothing |
@@ -59,6 +61,7 @@ specific binary; otherwise the release build, then the debug build, is used.
 | Size and recall gates | `python3 tests/perf/gates.py [notes]` | Binary within 16 MB, recall p95 within 150 ms on 300 notes |
 | Sync gateway | `cd workers/sync-gateway && npx vitest run` | Webhook signature checks (Stripe, LemonSqueezy) |
 | Eval harness | `python3 tests/eval/run_eval.py selftest` | Scoring and report maths (the real A/B runs are manual, see below) |
+| Multi-agent eval | `python3 tests/eval/multi_agent.py selftest` and `mechanics` | All 20 task pairs fail on the seed and pass on a reference solution; Wilson and bootstrap maths; with scripted agents and the real binary, the `memory`, `digest` and `ownership` arms differ exactly where they should (real agent runs are manual, see [eval/README.md](eval/README.md)) |
 
 Single Rust tests: `cargo test -p automemory-core <name>`. Benchmarks (in-process pipeline means):
 `cargo bench -p automemory-core --bench perf`. Harder fuzzing: `FUZZ_ITERS=100000 FUZZ_SEED=7 cargo test -p automemory-core --test fuzz_like --release`.

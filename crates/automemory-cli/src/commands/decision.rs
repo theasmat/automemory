@@ -39,9 +39,10 @@ pub fn record_decision(args: DecisionRecordCliArgs<'_>) -> Result<()> {
     });
 
     // "human" is the default author, and an agent's shell tool runs this command too. Who is really here is worked out from the evidence
-    // (a terminal or the password, else the agent in the process chain or environment, else "shell"); an explicit --agent other than "human" is kept.
+    // (a terminal or the password, else the agent in the process chain or environment, else "shell"); an explicit --agent other than a person's
+    // name ("human", "room") is kept.
     let agent_owned;
-    let agent = if args.agent == "human" {
+    let agent = if automemory_core::db::queries::decisions::is_person_author(args.agent) {
         let who = automemory_core::actor::current(automemory_core::auth::stored_password_hash().as_deref());
         if !who.is_human() {
             eprintln!("note: recorded as written by '{}' (no terminal or human password here), not as a person's decision. Run it yourself in a terminal to record it as yours.", who.name);
@@ -65,6 +66,21 @@ pub fn record_decision(args: DecisionRecordCliArgs<'_>) -> Result<()> {
 
     super::rules_export::refresh_existing(&db, project_id.as_deref(), &std::env::current_dir().unwrap_or_default());
 
+    if recorded.status == automemory_core::models::DecisionStatus::Superseded {
+        let standing = recorded.superseded_by.as_deref().and_then(|id| db.get_decision_by_id(id).ok().flatten());
+        match standing.as_ref().map(|s| s.agent.as_str()) {
+            Some(a) if !automemory_core::db::queries::decisions::is_person_author(a) => {
+                println!("{a}'s live session holds '{}', so this decision was not put in force while it works.", recorded.topic)
+            }
+            _ => println!("A person decided '{}', so this decision was not put in force.", recorded.topic),
+        }
+        if let Some(s) = standing {
+            println!("  In force:     {}", s.decision);
+        }
+        println!("  Proposed:     {} ({})", recorded.decision, recorded.id);
+        println!("  It waits in the Inbox for a person to approve (dashboard Inbox, or `automemory proposal list`).");
+        return Ok(());
+    }
     println!(
         "✓ Recorded architectural decision '{}' for topic '{}'",
         recorded.id, recorded.topic

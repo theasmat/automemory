@@ -32,6 +32,8 @@ enum Removal {
     ContinueJson(PathBuf),
     /// Strip `context_servers.automemory` from a Zed JSON config.
     ZedJson(PathBuf),
+    /// Strip `mcp.automemory` from an OpenCode `opencode.json`.
+    OpenCodeJson(PathBuf),
     /// Strip our groups from a Claude Code / Codex hooks JSON (`hooks.<Event>[]`).
     NativeHooks(PathBuf),
     /// Strip the `automemory` key from an Antigravity hooks.json (other hooks stay).
@@ -198,11 +200,15 @@ fn targets(agent: &str, home: &Path, cwd: &Path, global: bool) -> Result<Vec<Rem
                 Removal::NativeHooks(dir.join("hooks.json")),
             ]
         }
-        "opencode" => vec![Removal::McpServerJson(if global {
-            home.join(".opencode/config.json")
-        } else {
-            ws(&[".opencode", "config.json"])
-        })],
+        "opencode" => vec![
+            Removal::OpenCodeJson(super::connect::opencode_config_path(home, cwd, global)),
+            // Legacy: older versions wrote an `mcpServers` block here, which OpenCode never read.
+            Removal::McpServerJson(if global {
+                home.join(".opencode/config.json")
+            } else {
+                ws(&[".opencode", "config.json"])
+            }),
+        ],
         "goose" => vec![Removal::GooseYaml(if global {
             home.join(".config/goose/config.yaml")
         } else {
@@ -218,11 +224,10 @@ fn targets(agent: &str, home: &Path, cwd: &Path, global: bool) -> Result<Vec<Rem
         } else {
             ws(&[".warp", "mcp.json"])
         })],
-        "gemini-cli" => vec![Removal::McpServerJson(if global {
-            home.join(".gemini/settings.json")
-        } else {
-            ws(&[".gemini", "settings.json"])
-        })],
+        "gemini-cli" => {
+            let settings = if global { home.join(".gemini/settings.json") } else { ws(&[".gemini", "settings.json"]) };
+            vec![Removal::McpServerJson(settings.clone()), Removal::NativeHooks(settings)]
+        }
         "devin" => vec![Removal::McpServerJson(if global {
             home.join(".devin/mcp.json")
         } else {
@@ -420,6 +425,23 @@ fn strip_continue_entry(path: &Path) -> Result<bool> {
 }
 
 /// Removes `context_servers.automemory` from a Zed settings file.
+fn strip_opencode_entry(path: &Path) -> Result<bool> {
+    let mut val = match read_json(path) {
+        Some(v) => v,
+        None => return Ok(false),
+    };
+    let changed = val
+        .get_mut("mcp")
+        .and_then(|c| c.as_object_mut())
+        .map(|c| c.remove("automemory").is_some())
+        .unwrap_or(false);
+    if !changed {
+        return Ok(false);
+    }
+    write_json(path, &val)?;
+    Ok(true)
+}
+
 fn strip_zed_entry(path: &Path) -> Result<bool> {
     let mut val = match read_json(path) {
         Some(v) => v,
@@ -458,6 +480,7 @@ fn apply(op: &Removal) -> Result<bool> {
         Removal::AiderYaml(p) => strip_aider_block(p),
         Removal::ContinueJson(p) => strip_continue_entry(p),
         Removal::ZedJson(p) => strip_zed_entry(p),
+        Removal::OpenCodeJson(p) => strip_opencode_entry(p),
         Removal::NativeHooks(p) => super::connect::strip_native_hooks(p),
         Removal::AgyHooks(p) => super::connect::strip_agy_hooks(p),
         Removal::OwnedDir(p) => Ok(remove_owned_dir(p)),
@@ -490,6 +513,7 @@ fn describe(op: &Removal) -> String {
         Removal::AiderYaml(p) => format!("Aider block in {}", p.display()),
         Removal::ContinueJson(p) => format!("Continue entry in {}", p.display()),
         Removal::ZedJson(p) => format!("Zed entry in {}", p.display()),
+        Removal::OpenCodeJson(p) => format!("OpenCode MCP entry in {}", p.display()),
         Removal::NativeHooks(p) => format!("AutoMemory hooks in {}", p.display()),
         Removal::AgyHooks(p) => format!("Antigravity hooks in {}", p.display()),
         Removal::OwnedDir(p) => format!("folder {}", p.display()),
@@ -531,6 +555,7 @@ fn present(op: &Removal) -> bool {
         | Removal::AgyHooks(p)
         | Removal::ContinueJson(p)
         | Removal::ZedJson(p)
+        | Removal::OpenCodeJson(p)
         | Removal::GooseYaml(p)
         | Removal::AiderYaml(p)
         | Removal::CodexToml(p) => has(p),
@@ -786,6 +811,33 @@ mod tests {
     }
 
     #[test]
+    fn opencode_connect_writes_what_opencode_reads_and_disconnect_strips_it() {
+        let dir = sandbox("opencode");
+        let (home, ws) = (dir.join("home"), dir.join("ws"));
+        fs::create_dir_all(&ws).unwrap();
+        let path = ws.join(".opencode").join("opencode.json");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, r#"{"model": "x", "mcp": {"other": {"type": "remote"}}}"#).unwrap();
+        super::super::connect::connect_opencode(&home, &ws, "/bin/automemory", false).unwrap();
+        let val: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(val["mcp"]["automemory"]["type"], "local");
+        assert_eq!(val["mcp"]["automemory"]["command"], serde_json::json!(["/bin/automemory", "mcp", "--agent", "opencode"]));
+        assert!(val.get("mcpServers").is_none(), "OpenCode ignores mcpServers");
+        assert_eq!(val["model"], "x");
+
+        let ops = targets("opencode", &home, &ws, false).unwrap();
+        assert!(ops.iter().any(|o| present(o)));
+        for op in &ops {
+            apply(op).unwrap();
+        }
+        let val: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(val["mcp"].get("automemory").is_none());
+        assert_eq!(val["mcp"]["other"]["type"], "remote");
+        assert!(!ops.iter().any(|o| present(o)));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn targets_cover_all_registered_adapters() {
         let home = std::env::temp_dir().join("automemory-disconnect-home");
         let cwd = std::env::temp_dir().join("automemory-disconnect-cwd");
@@ -796,6 +848,31 @@ mod tests {
             assert!(!gl.is_empty(), "global targets for {}", a.adapter_id());
         }
         assert!(targets("nope", &home, &cwd, false).is_err());
+    }
+
+    #[test]
+    fn gemini_cli_gets_mcp_and_hooks_in_one_settings_file_with_millisecond_timeouts() {
+        let dir = sandbox("gemini-hooks");
+        let settings = dir.join(".gemini/settings.json");
+        fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        fs::write(&settings, r#"{"theme":"x","hooks":{"BeforeTool":[{"matcher":"run_shell_command","hooks":[{"type":"command","command":"my-check"}]}]}}"#).unwrap();
+        super::super::connect::connect_gemini_cli(&dir, &dir, "/bin/automemory", true).unwrap();
+        super::super::connect::connect_gemini_cli(&dir, &dir, "/bin/automemory", true).unwrap(); // idempotent
+        let val: serde_json::Value = serde_json::from_str(&fs::read_to_string(&settings).unwrap()).unwrap();
+        assert!(val["mcpServers"]["automemory"].is_object());
+        let prompt = &val["hooks"]["BeforeAgent"][0]["hooks"][0];
+        assert_eq!(prompt["command"], "/bin/automemory hook --agent gemini --event prompt --project auto");
+        assert_eq!(prompt["timeout"], 5000, "Gemini CLI reads milliseconds");
+        assert_eq!(val["hooks"]["BeforeTool"].as_array().unwrap().len(), 2, "the user's hook kept, ours added once");
+        for event in ["SessionStart", "AfterTool", "AfterAgent", "SessionEnd", "PreCompress"] {
+            assert!(val["hooks"][event].is_array(), "{event}");
+        }
+        assert_eq!(val["theme"], "x");
+
+        assert!(super::super::connect::strip_native_hooks(&settings).unwrap());
+        let val: serde_json::Value = serde_json::from_str(&fs::read_to_string(&settings).unwrap()).unwrap();
+        assert_eq!(val["hooks"]["BeforeTool"].as_array().unwrap().len(), 1);
+        assert!(val["hooks"].get("BeforeAgent").is_none());
     }
 
     #[test]

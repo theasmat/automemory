@@ -30,6 +30,8 @@ pub struct GlobalConfig {
     #[serde(default)]
     pub skills: SkillSettings,
     #[serde(default)]
+    pub coordination: CoordinationSettings,
+    #[serde(default)]
     pub projects: Vec<ProjectRegistryEntry>,
 }
 
@@ -166,6 +168,24 @@ fn default_inject_tokens() -> usize {
 impl Default for ContinuitySettings {
     fn default() -> Self {
         Self { inject_tokens: default_inject_tokens(), read_chats: Vec::new() }
+    }
+}
+
+/// `[coordination]`: how running agents are kept in step (both on by default). Turned off one at a time to measure what each adds
+/// (the multi-agent eval, `tests/eval/multi_agent.py`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CoordinationSettings {
+    /// At each prompt, what other sessions decided or noted since this session's last one (`since.rs`, M3 and M4).
+    #[serde(default = "default_true")]
+    pub since_digest: bool,
+    /// A live session holds the decision topics it records; another agent's decision on one becomes a proposal (M5).
+    #[serde(default = "default_true")]
+    pub topic_holds: bool,
+}
+
+impl Default for CoordinationSettings {
+    fn default() -> Self {
+        Self { since_digest: true, topic_holds: true }
     }
 }
 
@@ -389,6 +409,7 @@ impl Default for GlobalConfig {
             continuity: ContinuitySettings::default(),
             library: LibrarySettings::default(),
             skills: SkillSettings::default(),
+            coordination: CoordinationSettings::default(),
             projects: Vec::new(),
         }
     }

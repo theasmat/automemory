@@ -141,6 +141,25 @@ pub fn current(stored_password_hash: Option<&str>) -> Actor {
     classify(password, tty, &chain, |k| std::env::var(k).ok())
 }
 
+/// One name per agent however it spells itself: `claude-code`, `Claude Code` and `claude` are `claude`; `antigravity`, `jetski` and `agy` are `agy`.
+pub fn canonical_agent(name: &str) -> String {
+    let n = name.trim().to_lowercase().replace(['_', ' '], "-");
+    let has = |w: &[&str]| w.iter().any(|x| n.contains(x));
+    if has(&["claude"]) {
+        "claude".into()
+    } else if has(&["antigravity", "jetski", "agy"]) {
+        "agy".into()
+    } else if has(&["codex"]) {
+        "codex".into()
+    } else if has(&["cursor"]) {
+        "cursor".into()
+    } else if n.is_empty() {
+        n
+    } else {
+        n.chars().take(40).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
