@@ -27,6 +27,7 @@ run "Tracewise companion command"     python3 tests/scenarios/companion_setup.py
 run "file changes in the dashboard API" python3 tests/scenarios/changes.py
 run "git backup (setup, restore, status)" python3 tests/scenarios/git_backup.py
 run "automatic backup flush" python3 tests/scenarios/backup_flush.py
+run "git-ignored skill through the git backup" python3 tests/scenarios/skill_backup.py
 run "unregistered folder isolation"      python3 tests/scenarios/unregistered_folder.py
 run "long task across two agents"   python3 tests/scenarios/long_task.py
 run "since your last prompt digest"  python3 tests/scenarios/since_last_prompt.py

@@ -4,6 +4,9 @@ What has shipped, by area. Dates are in `git log`. Open work: [docs/roadmap.md](
 
 ## Memory quality plan, step 1 (recall eval)
 
+### Fixed
+- A sync started while another pass held the vault lock gave up at once and still said it worked, so a change made after that pass began waited for some later sync (found: a skill edited on a second computer right after a session start did not come back, because the session-start hook's own pass held the lock). A pass now waits up to a minute for the running one, then runs. New scenario `tests/scenarios/skill_backup.py`: a git-ignored skill kept with `library link` reaches a second computer through the git backup, in place and encrypted on the remote, and an edit made there comes back.
+
 ### Added
 - Since your last prompt (multi-agent plan M3): a running agent is told, at its next prompt, what other sessions changed meanwhile: decisions recorded on the project (who decided, what it replaced, an agent's proposal against a person's decision) and new notes on files the session read or edited, with author, tier and id. At most 5 lines, each change once, nothing on a quiet project, no model call. Claude Code and Codex get it on `UserPromptSubmit`, Antigravity on its next step. Before, a decision Codex recorded reached a running Claude session only if Claude happened to ask (`decision.get`) or after 25 prompts.
 - A decision you read changed (multi-agent plan M4): when a session fetched a decision (`decision.get`, or `automemory decision get` from its shell) and another session replaces it, the digest leads with "a decision you read changed", the new decision and the one it replaced, and asks the agent to check work that relied on the old one. Also fixed in the digest: a session that had only read a topic counted as having recorded it, which hid a sibling session's change to that topic.
