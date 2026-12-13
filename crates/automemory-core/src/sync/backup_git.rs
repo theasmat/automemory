@@ -143,6 +143,10 @@ pub fn redact_url(url: &str) -> String {
                 let user = auth.split(':').next().unwrap_or("");
                 return format!("{scheme}://{user}:***@{tail}");
             }
+            // A token alone (`https://ghp_…@github.com/…`) is a credential too; ssh:// users like `git` are not.
+            if !auth.contains('/') && !auth.is_empty() && scheme.starts_with("http") {
+                return format!("{scheme}://***@{tail}");
+            }
         }
     }
     url.to_string()
@@ -440,6 +444,9 @@ mod tests {
     #[test]
     fn tokens_inside_an_address_are_hidden_on_screen_and_noticed() {
         assert_eq!(redact_url("https://me:tok3n@github.com/me/v.git"), "https://me:***@github.com/me/v.git");
+        assert_eq!(redact_url("https://ghp_abc123@github.com/me/v.git"), "https://***@github.com/me/v.git");
+        assert!(has_embedded_secret("https://ghp_abc123@github.com/me/v.git"));
+        assert!(!has_embedded_secret("ssh://git@github.com/me/v.git"));
         assert_eq!(redact_url("https://github.com/me/v.git"), "https://github.com/me/v.git");
         assert_eq!(redact_url("git@github.com:me/v.git"), "git@github.com:me/v.git");
         assert!(has_embedded_secret("https://me:tok3n@github.com/me/v.git"));
