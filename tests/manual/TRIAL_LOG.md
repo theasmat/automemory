@@ -31,7 +31,7 @@ Statuses: `PENDING`, `PASS`, `FAIL`, `PARTIAL`, `BLOCKED`.
 | T11 | Planning room: two real agents agree a plan, the human approves it | PASS (3 fixes) | 2026-10-20 |
 | T11b | Room started in the dashboard; invited agents find it with no id pasted | PASS | 2026-10-20 |
 | T12 | Antigravity long chat continued in Claude Code (brief + history) | PENDING | |
-| T13 | Project library with Claude Code, Antigravity and Codex | PASS (Claude Code + Antigravity; Codex at its usage limit; 2 fixes) | 2026-12-01 |
+| T13 | Project library with Claude Code, Antigravity and Codex | PASS (Claude Code, Antigravity, Codex; 2 fixes) | 2026-12-01, Codex 2026-12-13 |
 
 ## Test cases
 
@@ -567,6 +567,7 @@ Run headless in a throwaway AutoMemory home (agents signed in as the owner, Auto
 - Write: Claude Code saved `notes/cart-expiry-and-storage.md` with `library.put`. Suggest: Antigravity used `library_propose` (Inbox item, +1 -1); approved -> rev 2 "approved from agy"; restored rev 1 -> rev 3 (37 days again). No agent edited the read-only copy.
 - Cross-agent: a fresh Antigravity session found Claude's note and its content. `git status` showed nothing from `.automemory`; the shared-instructions block in AGENTS.md/CLAUDE.md/GEMINI.md did change (designed).
 - Fixed on the way: Antigravity's MCP calls were logged as `call_mcp_tool` (the checker warned "no library tool call"); they are now named `mcp__<server>__<tool>`. The checker failed to open a WAL database with no AutoMemory process running; it now falls back to `immutable=1`.
+- Codex (2026-12-13, `codex exec` with the server passed by `-c mcp_servers.automemory.*`, your `~/.codex` untouched): read answer has all three facts (it read `.automemory/library/` and `PRD-private.md` directly; its MCP calls need `--approve-for-me`); with it, `library.put` saved `notes/cart-expiration-and-redis.md` and `library.propose` filed a +1 -1 suggestion. Checker: PASS, 2 warnings (approval not repeated; read without a recorded tool call). An exported skill in `.agents/skills` was found and quoted by Codex too.
 - Not run: step 11 (second computer) here; covered by `tests/scenarios/skill_backup.py` for kept-in-place files.
 
 
