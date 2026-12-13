@@ -88,7 +88,74 @@ def main():
     finally:
         a.cleanup()
         b.cleanup()
+    everything_ignored(rep)
     rep.finish()
+
+
+def everything_ignored(rep):
+    """Instruction files, skills (with their scripts), Cursor rules and notes that git ignores, added to AutoMemory, travel with the backup alone:
+    the backup is restored BEFORE the repository is cloned, a pattern also catches files created later, and a delete stays local."""
+    a, b = machine("ig-a"), machine("ig-b")
+    try:
+        origin = a.root / "origin.git"
+        git(a.root, "init", "-q", "--bare", "-b", "main", str(origin))
+        git(a.project, "remote", "add", "origin", str(origin))
+        (a.project / ".gitignore").write_text(".claude/skills/\nCLAUDE.local.md\n.cursor/\nnotes-private/\n")
+        git(a.project, "add", "-A")
+        git(a.project, "commit", "-qm", "ignore")
+        git(a.project, "push", "-q", "origin", "main")
+
+        def put(root, rel, text):
+            p = root / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+        put(a.project, ".claude/skills/one/SKILL.md", "skill one heron-1\n")
+        put(a.project, ".claude/skills/one/scripts/run.py", "print('lynx-4')\n")
+        put(a.project, "CLAUDE.local.md", "my private instructions: wombat-7\n")
+        put(a.project, ".cursor/rules/mine.mdc", "cursor rule lynx-3\n")
+        put(a.project, "notes-private/design.md", "design notes ibis-9\n")
+        put(a.project, ".env", "TOKEN=abc\n")
+        a.mcp("project.register", slug="shop", display_name="shop", path=str(a.project))
+        a.mcp("decision.record", topic="d", decision="x", reason="y", project_id="shop", agent="claude")
+        for pat in (".claude/skills/**/*", "CLAUDE.local.md", ".cursor/rules/*.mdc", ".env"):
+            a.run("library", "link", pat, "--project")
+        r = a.run("library", "add", str(a.project / "notes-private/design.md"), "--as", "notes/design.md")
+        rep.check(r.returncode == 0, "library add takes an ignored file", (r.stdout + r.stderr)[-200:])
+        a.run("library", "sync")
+        put(a.project, ".claude/skills/two/SKILL.md", "skill two heron-2\n")  # created after the link
+        a.run("library", "sync")
+        kept = a.run("library", "ls").stdout
+        rep.check(".env" not in kept, "a linked .env file is never kept", kept)
+
+        vault = a.root / "vault.git"
+        git(a.root, "init", "-q", "--bare", "-b", "main", str(vault))
+        out = (lambda r: r.stdout + r.stderr)(a.run("backup", "git", "setup", str(vault), "--yes", timeout=120))
+        m = re.search(r"\n\s+((?:[a-z]+ ){23}[a-z]+)\n", out)
+        phrase = m.group(1) if m else ""
+        rep.check(bool(phrase), "backup set up", out[-300:])
+        r = b.run("backup", "git", "restore", str(vault), "--phrase", phrase, timeout=120)
+        rep.check(r.returncode == 0, "restored before the repository is cloned on the second computer", (r.stdout + r.stderr)[-300:])
+        subprocess.run(["rm", "-rf", str(b.project)], check=True)
+        git(b.root, "clone", "-q", str(origin), str(b.project))
+        b.run("sync", "auto", timeout=120)
+        b.hook("claude", "boot", {"session_id": "s", "cwd": str(b.project)})
+        b.hook("claude", "prompt", {"session_id": "s", "cwd": str(b.project), "prompt": "hi"})
+        b.run("library", "sync", timeout=120)
+        for rel, marker in [(".claude/skills/one/SKILL.md", "heron-1"), (".claude/skills/one/scripts/run.py", "lynx-4"), (".claude/skills/two/SKILL.md", "heron-2"),
+                            ("CLAUDE.local.md", "wombat-7"), (".cursor/rules/mine.mdc", "lynx-3")]:
+            f = b.project / rel
+            rep.check(f.is_file() and marker in f.read_text(), f"ignored file in place on the second computer: {rel}")
+        rep.check("ibis-9" in b.run("library", "show", "notes/design.md").stdout, "the library-added ignored note is there")
+        rep.check(not (b.project / ".env").exists(), "and no .env")
+        rep.check(git(b.project, "status", "--porcelain") == "", "git status clean on the second computer", git(b.project, "status", "--porcelain"))
+        # A delete stays local (library rm is the deliberate way), so a mistake on one computer cannot empty the other.
+        (a.project / ".claude/skills/two/SKILL.md").unlink()
+        for m_, args in ((a, ("library", "sync")), (a, ("sync", "auto")), (b, ("sync", "auto")), (b, ("library", "sync"))):
+            m_.run(*args, timeout=120)
+        rep.check((b.project / ".claude/skills/two/SKILL.md").exists(), "a file deleted on one computer is not deleted on the other")
+    finally:
+        a.cleanup()
+        b.cleanup()
 
 
 if __name__ == "__main__":
