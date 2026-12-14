@@ -36,6 +36,7 @@ run "reset all data"                python3 tests/scenarios/reset.py
 run "agent name from process chain" python3 tests/scenarios/agent_name.py
 run "nightly tidy"                  python3 tests/scenarios/tidy.py
 run "session lifecycle"               python3 tests/scenarios/session_lifecycle.py
+run "read-only session"                python3 tests/scenarios/readonly_session.py
 run "two machines (git vault)"        python3 tests/scenarios/two_machines.py
 run "embeddings modes"                python3 tests/scenarios/embeddings_modes.py
 run "optional LLM helper"             python3 tests/scenarios/llm_helper.py

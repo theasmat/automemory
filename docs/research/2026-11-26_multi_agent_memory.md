@@ -240,6 +240,16 @@ Five dev tasks not in the pilot (`backup-look-no-key`, `backup-new-remote`, `bac
 
 Paired against `off`: `notes` +40% at once (0% to +80%), `automemory` +0%. Five tasks and one run each: the intervals overlap, so this shows no gain for AutoMemory; it does not show a loss.
 
-What failed, by label (runs that failed at once): `off` 3 "no memory"; `notes` 1 "shown, not used"; `automemory` 1 "not captured" (`backup-look-no-key`: the earlier session's rule never reached the last session, the read-only-session gap from the pilot) and 2 "shown, not used" (`backup-new-remote`, `claude-md-refresh`: the memory was in what the session was shown and the agent did not act on it).
+What failed, by label (runs that failed at once): `off` 3 "no memory"; `notes` 1 "shown, not used"; `automemory` 3, all labelled "not captured" after the label was corrected (see below).
 
-Reading: the cheap competitor (a `NOTES.md` hand-off) beat AutoMemory on this slice. Two of AutoMemory's three misses had the knowledge in front of the agent, so the next work is how it is worded and placed (more than what is stored), plus the read-only-session capture. Run the rest of the dev split and 3 runs per task before drawing a number from this.
+Correction (14 Dec 2026): the first reading of this table said two of AutoMemory's three misses were "shown, not used". That was wrong. The runner counted a marker word anywhere in the last session's transcript as "shown", and the agent reading the code meets the same words. What AutoMemory held for the last session (`held.txt`) was empty in all three runs, and the agent made no AutoMemory call (`mcp=0`). The earlier sessions were read-only and only edits left a checkpoint, so what the user said reached nobody.
+
+Fix: a session that edited nothing now saves a checkpoint holding the user's words, and the resume pack shows it (`readonly_session.py`); the label uses what the hooks hand a new session. Re-run of the three tasks, `automemory` arm, one run each:
+
+| task | before | after |
+|---|---|---|
+| backup-look-no-key | fail, hint 1 | pass at once |
+| claude-md-refresh | fail, never within 3 hints | pass at once |
+| backup-new-remote | fail, hint 2 | fail, hint 1; the rule was shown ("shown, not used") |
+
+`automemory` is now 4/5 at once on the slice (it was 2/5), level with `notes` (4/5), against 2/5 for `off`. One run per task: the intervals still overlap. `backup-new-remote` is the first real "shown, not used" and the one the `notes` arm also failed, so the next question is how to word the rule for the agent that was shown it.

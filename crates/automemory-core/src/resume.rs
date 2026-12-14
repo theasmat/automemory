@@ -135,7 +135,15 @@ pub fn build_resume(db: &Database, project_id: Option<&str>, session_id: &str, c
         .into_iter()
         .filter(|m| m.summary.starts_with("Session checkpoint"))
         .filter(|m| m.metadata.get("session").and_then(|s| s.as_str()) != Some(session_id))
-        .max_by_key(|m| m.updated_at);
+        .collect::<Vec<_>>();
+    // A talk-only session must not hide where an editing session stopped: the two are told apart, each newest of its kind.
+    let (asked, edited): (Vec<_>, Vec<_>) = checkpoint.into_iter().partition(|m| m.content.starts_with(ASKED_PREFIX));
+    let checkpoint = edited.into_iter().max_by_key(|m| m.updated_at);
+    let asked = asked.into_iter().filter(|a| checkpoint.as_ref().is_none_or(|c| a.updated_at > c.updated_at)).max_by_key(|m| m.updated_at);
+    if let Some(m) = asked {
+        let device = m.metadata.get("device").and_then(|d| d.as_str()).unwrap_or("another session");
+        lines.push(format!("Last session asked ({device}, {}), no files changed: {}", ago(m.updated_at), clip(m.content.trim_start_matches(ASKED_PREFIX), ASKED_CLIP)));
+    }
     if let Some(m) = checkpoint {
         let device = m.metadata.get("device").and_then(|d| d.as_str()).unwrap_or("another session");
         // The checkpoint froze the next step as it was when that session stopped. When the brief has next steps they are the current ones (and are
@@ -293,6 +301,34 @@ mod tests {
     }
 
     #[test]
+    fn what_a_talk_only_session_was_told_reaches_the_next_one_without_hiding_an_edit_checkpoint() {
+        use crate::models::*;
+        let db = Database::open_in_memory().unwrap();
+        let home = Path::new("/nonexistent-home");
+        let rule = "Background for later: a CLAUDE.md a user wrote is theirs, we never touch it; ours starts with our heading and keeps a managed block.";
+        crate::baton::remember_prompt(&db, "talk", rule, home);
+        crate::baton::remember_prompt(&db, "nudge", "continue", home);
+        assert!(asked_text(&db, "talk").unwrap().starts_with(ASKED_PREFIX));
+        assert!(asked_text(&db, "nudge").is_none(), "a short nudge is not worth carrying");
+        let now = Utc::now();
+        let cp = |session: &str, content: &str, at: DateTime<Utc>| Memory {
+            id: session.into(), scope: MemoryScope::Global, project_id: None, memory_type: MemoryType::Observation, content: content.into(),
+            summary: format!("Session checkpoint {session}"), confidence: 0.5, importance: 0.5, freshness: 1.0, status: MemoryStatus::Active,
+            source_kind: MemorySourceKind::Agent, version: Some(1), created_at: at, updated_at: at, last_recalled_at: None,
+            tags: vec![], entities: vec![], metadata: serde_json::json!({ "session": session, "device": "mac" }),
+        };
+        db.save_memory_direct(&cp("edit", "Edited 2 file(s): a.rs, b.rs.", now - chrono::Duration::minutes(10))).unwrap();
+        db.save_memory_direct(&cp("talk", &asked_text(&db, "talk").unwrap(), now)).unwrap();
+        let pack = build_resume(&db, None, "next", Path::new("/tmp")).unwrap();
+        assert!(pack.contains("Last session asked") && pack.contains("managed block") && pack.contains("no files changed"), "{pack}");
+        assert!(pack.contains("Edited 2 file(s): a.rs, b.rs."), "the talk-only session hides where the editing one stopped: {pack}");
+        // An editing session newer than the talk one makes the talk line stale: it is dropped.
+        db.save_memory_direct(&cp("edit2", "Edited 1 file(s): c.rs.", now + chrono::Duration::minutes(5))).unwrap();
+        let pack = build_resume(&db, None, "next", Path::new("/tmp")).unwrap();
+        assert!(!pack.contains("Last session asked") && pack.contains("c.rs"), "{pack}");
+    }
+
+    #[test]
     fn rules_view_lists_decisions_and_trusted_memories_only_and_is_stable() {
         use crate::models::*;
         let db = Database::open_in_memory().unwrap();
@@ -323,6 +359,25 @@ mod tests {
     }
 }
 
+
+/// Marks a checkpoint of a session that changed no file: it holds what the user asked, in their words.
+pub const ASKED_PREFIX: &str = "No files changed. The user asked: ";
+/// A prompt shorter than this is a nudge ("continue", "yes"), not a task or a rule worth carrying.
+const ASKED_MIN_CHARS: usize = 60;
+/// How much of what the user asked the resume pack carries (a task plus its rule fits; a long paste does not).
+const ASKED_CLIP: usize = 700;
+
+/// The user's own words to a session that edited nothing (its goal, and the latest ask when different), or `None` when there is nothing
+/// worth carrying. The prompts were cleaned of secrets when they were kept.
+pub fn asked_text(db: &Database, session_id: &str) -> Option<String> {
+    let (goal, ask) = crate::baton::session_goal(db, session_id);
+    let goal = goal.filter(|g| g.chars().count() >= ASKED_MIN_CHARS)?;
+    let mut t = format!("{ASKED_PREFIX}{goal}");
+    if let Some(a) = ask.filter(|a| *a != goal) {
+        t.push_str(&format!(" Latest ask: {a}"));
+    }
+    Some(t)
+}
 
 /// What a session checkpoint says: the files edited (relative to the project), whether the tests passed, what is still failing, and the next step on the
 /// brief. Short enough for the resume pack, and useful to an agent that never saw the session.

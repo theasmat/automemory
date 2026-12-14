@@ -921,13 +921,23 @@ fn run_post_tool_distillation(db: &Database, session_id: &str) {
 
 /// Leaves a progress memory when a session that edited files stops, so the next
 /// agent finds what happened without anyone calling `memory.digest` first. Facts come
-/// from the ledger; read-only sessions leave nothing.
+/// from the ledger; a session that edited nothing leaves what the user asked, in their words, when it was more than a nudge.
 fn save_session_checkpoint(db: &Database, session_id: &str, project_id: Option<&str>, root: &Path) {
     let engine = automemory_core::extraction::TimeSpanDigestEngine::new(db);
     let Ok(digest) = engine.generate_session_digest(session_id) else {
         return;
     };
     if digest.metrics.edits_count == 0 {
+        // A session that changed nothing still holds what the user said ("background for later", a rule, a question that took an hour to
+        // answer). Without this the next session gets none of it: the pilot's three read-only misses.
+        if let Some(text) = automemory_core::resume::asked_text(db, session_id) {
+            if let Ok(mut mem) = engine.synthesize_milestone_memory(&digest, Some("Session checkpoint")) {
+                mem.summary = format!("Session checkpoint {}", session_id.chars().take(8).collect::<String>());
+                mem.content = text;
+                mem.metadata = json!({ "session": session_id, "device": automemory_core::resume::device_label(db) });
+                let _ = db.save_memory(&mem);
+            }
+        }
         return;
     }
     // Stop fires after every agent turn. A summary that is stable per session lets

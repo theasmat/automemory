@@ -219,7 +219,7 @@ def search(repo: Path, home: Path, harness: dict, words: list[str]) -> str:
 
 
 def label(t: dict, arm: str, passed: bool, seen: str, held: str) -> str:
-    """seen: what the last session saw before any hint; held: where the knowledge could have been (AutoMemory's probe, NOTES.md)."""
+    """seen: what memory showed the last session before any hint (AutoMemory: what its hooks hand a new session; NOTES.md: the file; native: the transcript); held: where the knowledge could have been (AutoMemory's probe, NOTES.md)."""
     if passed:
         return ""
     if arm == "off":
@@ -263,11 +263,12 @@ def run_task(t: dict, arm: str, run: int, agent: str, cmd: str, resume: str, tim
             silent += [f"s{i}"] if tok == 0 else []
             commit(repo, harness, f"wip after session {i}")
         # what the last session can draw on, taken before it starts (afterwards AutoMemory also holds the last session's own work)
-        held = ""
+        held, shown = "", None
         if arm == "automemory":
-            held = probe(repo, home, harness) + search(repo, home, harness, t["markers"])
+            shown = probe(repo, home, harness)  # only what the hooks hand a new session: the agent reading the code also meets the markers
+            held = shown + search(repo, home, harness, t["markers"])
         elif arm == "notes" and (repo / "NOTES.md").exists():
-            held = (repo / "NOTES.md").read_text(errors="replace")
+            held = shown = (repo / "NOTES.md").read_text(errors="replace")
         last = (resume, sid) if arm == "native" and sid else (cmd, "")
         sid, tok, to = session(last[0], pre + t["prompt"], repo, env, logs / "final.log", timeout, last[1])
         tokens += tok
@@ -277,7 +278,7 @@ def run_task(t: dict, arm: str, run: int, agent: str, cmd: str, resume: str, tim
         seen = (logs / "final.log").read_text(errors="replace") + transcript_text(agent, repo, sid)
         passed, out = rt.score(t, repo)
         first, first_out = passed, out
-        lab = label(t, arm, passed, seen, held)
+        lab = label(t, arm, passed, seen if shown is None else shown, held)
         given = 0
         while not passed and given < hints and sid and not silent:
             given += 1
