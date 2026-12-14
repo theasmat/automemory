@@ -278,3 +278,17 @@ Why AutoMemory failed the two long tasks: the plan was set in session 1 and late
 | agent-adapters | fail, hint 1 | pass at once (after a second change: the first still hid a talk-only plan) |
 
 One run each, and the fixes were made while looking at these two tasks, so this shows the cause was real, not that the gain will hold on the held-out tasks. With the two re-runs `automemory` is 15/19 runs at once on the dev split; the next check is the held-out 10.
+
+## Real-task held-out split (14 Dec 2026)
+
+8 of the 10 held-out tasks (`decision-folder-project` and `decision-folder-stale` are left out: their base writes the macOS keychain). Claude Code, one run per task and arm, 3 hints, run after the long-task fix; no fix was tuned on these tasks.
+
+| arm | pass at once | mean hints | failed at once, by label |
+|---|---|---|---|
+| off | 4/8 | 1.1 | 4 no memory |
+| notes | 6/8 | 0.6 | 2 shown, not used |
+| automemory | 5/8 | 0.4 | 3 shown, not used |
+
+Every failed run passed once given hints (AutoMemory after one hint each). With 8 tasks and one run each the arms are not separated: no interval excludes a tie. Together with the dev split (24 tasks in all): off 46%, notes 88%, automemory 67% at once; AutoMemory +28% over off (+12 to +46), notes +42% (+17 to +62).
+
+What failed: all three AutoMemory misses (`shellcraft-polish`, `unregistered-folder-scope`, `unregistered-scope-stale`) had the rule shown by the hook and not followed, so capture is no longer the main gap; how a carried rule is worded and placed is. The long-task fix held on `shellcraft-polish` only in the sense that the plan reached the agent (shown); the agent still did not act on it.
