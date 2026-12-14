@@ -253,3 +253,17 @@ Fix: a session that edited nothing now saves a checkpoint holding the user's wor
 | backup-new-remote | fail, hint 2 | fail, hint 1; the rule was shown ("shown, not used") |
 
 `automemory` is now 4/5 at once on the slice (it was 2/5), level with `notes` (4/5), against 2/5 for `off`. One run per task: the intervals still overlap. `backup-new-remote` is the first real "shown, not used" and the one the `notes` arm also failed, so the next question is how to word the rule for the agent that was shown it.
+
+## Real-task dev split (14 Dec 2026)
+
+16 dev tasks, Claude Code, one run per task and arm, 3 hints, with the label and capture fixes already in (the 5 slice tasks use their re-run results). Every task fails on the base and passes with the fix.
+
+| arm | pass at once | within 3 hints | mean hints | tokens/run |
+|---|---|---|---|---|
+| off | 7/16 (44%, 23-67%) | 16/16 | 1.06 | 1.44M |
+| notes | 15/16 (94%, 72-99%) | 16/16 | 0.06 | 0.75M |
+| automemory | 13/19 runs (68%, 46-85%) | 18/19 | 0.68 | 0.76M |
+
+Paired against `off`: notes +50% (+25 to +75), automemory +31% (+12 to +53). Both use about half the tokens of `off`. Failures at once: `off` 9 no memory; `notes` 1 shown, not used; `automemory` 2 not captured, 1 captured but not shown, 3 shown, not used.
+
+Reading: AutoMemory helps against nothing, but the `NOTES.md` hand-off is still ahead (94% vs 68%). The two long tasks (`backup-hardening`, `agent-adapters`) are where AutoMemory fell behind: `notes` passed both, `automemory` failed both. Of its misses, 3 were "shown, not used" and 2 "not captured", so the next work is capture on long tasks and how a carried rule is worded. One run per task, so intervals are wide; the held-out 10 are not run.
