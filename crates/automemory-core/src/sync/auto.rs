@@ -269,7 +269,7 @@ fn push(vault_root: &Path, report: &mut AutoReport) {
                 pull(vault_root, report);
             }
             Ok((false, msg)) => {
-                report.notes.push(format!("push failed: {}", msg.lines().last().unwrap_or("")));
+                report.notes.push(format!("push failed: {}{}", msg.lines().last().unwrap_or(""), write_denied_hint(&msg)));
                 return;
             }
             Err(e) => {
@@ -560,5 +560,27 @@ mod tests {
         run(&a, &va, Some(&url), true, true, Some(&key)).unwrap();
         assert_eq!(a.get_memory_by_id("m-1").unwrap().unwrap().summary, "third");
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// Reading worked but the push was refused: say what to fix (the repository is someone else's, or the sign-in cannot write).
+fn write_denied_hint(msg: &str) -> &'static str {
+    let l = msg.to_lowercase();
+    if l.contains("403") || l.contains("permission to") || l.contains("write access") || l.contains("denied to") {
+        " - you can read this repository but not write to it: use a repository you own, or sign in with an account that may push to it"
+    } else {
+        ""
+    }
+}
+
+#[cfg(test)]
+mod write_denied_tests {
+    use super::write_denied_hint;
+
+    #[test]
+    fn a_refused_push_says_what_to_fix_and_other_errors_add_nothing() {
+        assert!(write_denied_hint("fatal: unable to access 'https://github.com/o/r.git/': The requested URL returned error: 403").contains("not write"));
+        assert!(write_denied_hint("ERROR: Permission to o/r.git denied to someone").contains("not write"));
+        assert_eq!(write_denied_hint("fatal: unable to resolve host"), "");
     }
 }
