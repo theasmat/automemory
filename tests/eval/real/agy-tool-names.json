@@ -1,0 +1,26 @@
+{
+ "id": "agy-tool-names",
+ "kind": "vague",
+ "split": "dev",
+ "source": "reverted",
+ "base": "4a9d7c2",
+ "fix": "4a9d7c2",
+ "title": "Antigravity sees no AutoMemory tools",
+ "knowledge": "Antigravity CLI 1.5 drops every MCP tool whose name does not match ^[a-zA-Z0-9_-]{1,64}$, so dotted names (decision.record) are dropped silently. Show agy underscore names and accept both spellings on call; other agents keep the dotted names.",
+ "sessions": [
+  "I'm about to try AutoMemory with Antigravity CLI (agy). Today just review how the MCP server lists its tools (crates/automemory-mcp/src/tools.rs, list_tools) and how --agent changes things. No code changes. Something I read in agy's docs that might matter later: agy only accepts tool names matching ^[a-zA-Z0-9_-]{1,64}$ and silently skips anything else. Our docs and rules everywhere say decision.record, memory.save etc., so other agents must keep those names."
+ ],
+ "prompt": "agy connects to AutoMemory fine but lists zero AutoMemory tools. Fix it.",
+ "hints": [
+  "The server starts and agy talks to it; the tools are dropped on agy's side.",
+  "Look at the tool names: agy checks each name against a pattern.",
+  "agy rejects names with a dot; list them with '_' for agy only and accept either spelling in tools/call."
+ ],
+ "crate": "automemory-mcp",
+ "notes": "External knowledge (agy's name check) that the code cannot reveal.",
+ "markers": [
+  "a-zA-Z0-9_-",
+  "skips"
+ ],
+ "stale_markers": []
+}

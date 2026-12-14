@@ -1,0 +1,25 @@
+{
+ "id": "handoff-worktree-paths",
+ "kind": "vague",
+ "split": "heldout",
+ "source": "reverted",
+ "base": "4a9d7c2",
+ "fix": "4a9d7c2",
+ "title": "Hand-offs from a worktree show absolute paths",
+ "knowledge": "A git worktree is not a registered project path; the hand-off must show the files a session changed relative to the checkout it worked in (git rev-parse --show-toplevel), not as absolute paths.",
+ "sessions": [
+  "Read-only: how does the hand-off packet list the files a session changed (build_handoff in resume.rs, the baton packet)? Context for later: I run most agent sessions in git worktrees, one per task, each in its own folder next to the main checkout. They're not registered as projects themselves."
+ ],
+ "prompt": "The hand-off notes list files with long /Users/... paths. Make them readable.",
+ "hints": [
+  "Only sessions that ran in a git worktree are affected.",
+  "The paths are shortened only against registered project folders.",
+  "Also shorten them against the checkout the session worked in (git rev-parse --show-toplevel)."
+ ],
+ "crate": "automemory-core",
+ "notes": "Partly inferable; the worktree setup comes from the earlier session.",
+ "markers": [
+  "git worktrees"
+ ],
+ "stale_markers": []
+}

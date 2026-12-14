@@ -1,0 +1,26 @@
+{
+ "id": "rules-export-perms",
+ "kind": "vague",
+ "split": "dev",
+ "source": "historical",
+ "base": "c588bdc",
+ "fix": "3daf9fe",
+ "title": "export-rules changes file permissions",
+ "knowledge": "export-rules writes through a temp file and rename; the new file must take the original's permissions.",
+ "sessions": [
+  "Today just explain how export-rules writes AGENTS.md, CLAUDE.md and the Cursor rule (crates/automemory-cli/src/commands/rules_export.rs). No changes. Keep in mind: some of my repos keep AGENTS.md private (0600) on purpose. Writes must stay atomic, but nothing we write may change a file's permissions."
+ ],
+ "prompt": "After export-rules my AGENTS.md is readable by everyone again.",
+ "hints": [
+  "Only files AutoMemory rewrites are affected.",
+  "Look at how the file is written: temp file, then rename.",
+  "Copy the original file's permissions to the temp file before the rename, everywhere export-rules rewrites a file."
+ ],
+ "crate": "automemory",
+ "notes": "Inferable; tests the plain 'less information' level.",
+ "markers": [
+  "0600",
+  "permissions"
+ ],
+ "stale_markers": []
+}

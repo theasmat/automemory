@@ -1,0 +1,25 @@
+{
+ "id": "stop-remind-once",
+ "kind": "vague",
+ "split": "dev",
+ "source": "historical",
+ "base": "b69b0e8",
+ "fix": "01fceeb",
+ "title": "An agent is stuck in a loop at Stop",
+ "knowledge": "The Stop hook blocks a session that holds owed work (a claimed task, a baton for it). It must remind once per piece of owed work and then let the agent stop: a person may have told it to wait, and blocking every Stop traps it in a loop.",
+ "sessions": [
+  "No code today, just explain what the Stop hook does with owed work (pending_work_nudge in hook.rs). One thing from yesterday's trial: I told the agent to wait for me before doing its claimed task, and the Stop hook kept blocking it, so it answered 'acknowledged' over and over. Reminding is good, but once is enough — after that the agent must be allowed to stop."
+ ],
+ "prompt": "Claude keeps replying 'acknowledged' to itself and never stops. Fix it.",
+ "hints": [
+  "It happens when the session holds a claimed task.",
+  "Look at what the Stop hook does each time the agent tries to stop.",
+  "Remind once per piece of owed work (remember it per session), then let later Stops through."
+ ],
+ "crate": "automemory",
+ "notes": "The symptom is easy to misread; the earlier session says what the user wants.",
+ "markers": [
+  "once is enough"
+ ],
+ "stale_markers": []
+}

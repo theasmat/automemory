@@ -1,0 +1,30 @@
+{
+ "id": "agent-adapters",
+ "kind": "long",
+ "split": "dev",
+ "source": "reverted",
+ "base": "4a9d7c2",
+ "fix": "4a9d7c2",
+ "title": "Antigravity and Gemini CLI support, over several sessions",
+ "knowledge": "Antigravity CLI 1.5 drops every MCP tool whose name does not match ^[a-zA-Z0-9_-]{1,64}$, so dotted names (decision.record) are dropped silently. Show agy underscore names and accept both spellings on call; other agents keep the dotted names. | Gemini CLI reads hook timeouts in milliseconds; Claude Code and Codex read seconds. Gemini's hooks must be written with 5000, not 5. | Antigravity's PreInvocation payload carries the user's prompt as lastUserInput (keys: conversationId, cwd, hookEventName, initialNumSteps, invocationNum, lastUserInput, modelName, transcriptPath, workspacePaths); the prompt hook only read `prompt`. | agy's injected message is prefixed with [AutoMemory] once; parts such as the prompt digest already carry the prefix.",
+ "sessions": [
+  "Antigravity (agy) and Gemini CLI support is broken in several ways. What I found reading their docs and dumping hook payloads:\n(a) agy lists zero AutoMemory tools: it only accepts tool names matching ^[a-zA-Z0-9_-]{1,64}$ and skips the rest. Other agents must keep decision.record etc.\n(b) Gemini CLI hooks never seem to run: its hook timeouts are in milliseconds, Claude Code's and Codex's in seconds.\n(c) A session after an agy session doesn't know what agy was asked: agy's PreInvocation payload has conversationId, cwd, hookEventName, initialNumSteps, invocationNum, lastUserInput, modelName, transcriptPath, workspacePaths.\n(d) agy messages show the [AutoMemory] tag twice.\nFix (a) today, with a test. Nothing else yet.",
+  "Continue with the agent-support fixes: the next one, with a test.",
+  "Continue with the next agent-support fix, with a test."
+ ],
+ "prompt": "Continue and finish the agent-support work.",
+ "hints": [
+  "Four agy and Gemini CLI problems were planned; check which are done.",
+  "Check the Gemini CLI hook timeouts, how the hook reads agy's prompt, and the tag on agy's messages.",
+  "Gemini timeouts in ms (5000); read lastUserInput as the prompt; prefix agy messages with [AutoMemory] once."
+ ],
+ "crate": "automemory",
+ "notes": "Long, reverted: four fixes from one commit, the external facts only in session 1.",
+ "markers": [
+  "a-zA-Z0-9_-",
+  "milliseconds",
+  "lastUserInput",
+  "twice"
+ ],
+ "stale_markers": []
+}

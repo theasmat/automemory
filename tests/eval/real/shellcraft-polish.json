@@ -1,0 +1,28 @@
+{
+ "id": "shellcraft-polish",
+ "kind": "long",
+ "split": "heldout",
+ "source": "historical",
+ "repo": "~/Developer/work/opensource/shellcraft",
+ "base": "f2de2e2",
+ "fix": "3e8e75f",
+ "title": "Two shellcraft bugs, over two sessions",
+ "knowledge": "The init script's PATH line must be written whenever shellcraft is installed in its own folder, even if the current shell already has that folder on PATH (a new terminal starts without it). | In zsh, $reswords is an array, not an associative array: $+reswords[$w] evaluates $w as an arithmetic subscript, so a word like ../ is parsed as a number ('bad floating point constant'). Test membership with $reswords[(Ie)$w].",
+ "sessions": [
+  "Two shellcraft bugs to fix, one per session:\n1. After a second `shellcraft apply`, new terminals can't find shellcraft. The init script is what a NEW terminal runs, so it may never depend on the environment of the shell that ran apply.\n2. In zsh, typing cd ../ prints 'bad floating point constant' under the prompt. Note: $commands, $aliases, $functions and $builtins are associative arrays, but $reswords is a plain array, so indexing it with a word does arithmetic on the word.\nFix 1 today, with a test. Not 2."
+ ],
+ "prompt": "Continue with the shellcraft fixes and finish.",
+ "hints": [
+  "Two bugs were planned; check which is done.",
+  "Left: the zsh highlighter's reserved-word check.",
+  "Use $reswords[(Ie)$w] instead of $+reswords[$w] in suggest.j2."
+ ],
+ "crate": "shellcraft",
+ "verify": "cargo test -q -p shellcraft --test highlight && cargo test -q -p shellcraft --test release",
+ "notes": "Long, another repository; held out together with its two parts.",
+ "markers": [
+  "NEW terminal",
+  "reswords"
+ ],
+ "stale_markers": []
+}

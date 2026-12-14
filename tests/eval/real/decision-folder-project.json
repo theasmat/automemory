@@ -1,0 +1,26 @@
+{
+ "id": "decision-folder-project",
+ "kind": "vague",
+ "split": "heldout",
+ "source": "historical",
+ "base": "b4799f5",
+ "fix": "0c6907a",
+ "title": "Decisions an agent records do not show up in the project",
+ "knowledge": "Writes over MCP (decision.record, memory.save, ...) with no project_id belong to the project of the folder the server runs in; the CLI's decision record uses the current folder's project; project-less decisions still show in the rules view.",
+ "sessions": [
+  "Read-only: how do decision.record over MCP and `automemory decision record` choose the project they are saved under? And how does export-rules pick the decisions it writes into AGENTS.md? Note for later: agents usually don't pass project_id. Whatever an agent records from inside a project folder belongs to that project, full stop."
+ ],
+ "prompt": "Agents say they recorded decisions but AGENTS.md never shows them.",
+ "hints": [
+  "The agents' decision.record calls carry no project_id.",
+  "Look at which project a write without project_id is filed under.",
+  "Attach MCP writes without a project_id to the project of the server's folder (and the CLI to the current folder's project)."
+ ],
+ "crate": "automemory-mcp",
+ "notes": "Partly inferable from the code; the rule comes from the earlier session.",
+ "markers": [
+  "belongs to that project",
+  "project_id"
+ ],
+ "stale_markers": []
+}

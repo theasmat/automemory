@@ -1,0 +1,25 @@
+{
+ "id": "agy-goal-prompt-field",
+ "kind": "vague",
+ "split": "dev",
+ "source": "reverted",
+ "base": "4a9d7c2",
+ "fix": "4a9d7c2",
+ "title": "Antigravity sessions hand off no goal",
+ "knowledge": "Antigravity's PreInvocation payload carries the user's prompt as lastUserInput (keys: conversationId, cwd, hookEventName, initialNumSteps, invocationNum, lastUserInput, modelName, transcriptPath, workspacePaths); the prompt hook only read `prompt`.",
+ "sessions": [
+  "Read-only today: explain how a session's goal gets into the hand-off (the prompt hook, remember_prompt in baton.rs, the resume pack). Also: I dumped what Antigravity (agy) sends to its PreInvocation hook last week, the keys were conversationId, cwd, hookEventName, initialNumSteps, invocationNum, lastUserInput, modelName, transcriptPath and workspacePaths. Keep that in mind, we may need it."
+ ],
+ "prompt": "When I continue after an agy session, the new session has no idea what I asked agy to do. Claude and Codex sessions are fine.",
+ "hints": [
+  "Only Antigravity sessions are affected; its prompt hook runs.",
+  "Look at how the hook reads the user's prompt from the payload, and what agy's PreInvocation payload is called.",
+  "agy sends the prompt as lastUserInput; read that key too."
+ ],
+ "crate": "automemory",
+ "notes": "Needs the payload shape from the earlier session; the code does not show agy's field name.",
+ "markers": [
+  "lastUserInput"
+ ],
+ "stale_markers": []
+}

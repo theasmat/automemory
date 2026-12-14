@@ -1,0 +1,80 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index cdabdb7..2e45d2d 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -10,7 +10,7 @@ What has shipped, by area. Dates are in `git log`. Open work: [docs/roadmap.md](
+ - Topic ownership (multi-agent plan M5): a decision an agent records over MCP holds its topic while that session is live, so another agent's decision on it no longer flips it mid-task. The other agent's is kept as a proposal ("proposed" in its MCP reply, a `decision_override` item in the Inbox), and the holder's next prompt asks it to adopt it or leave it to a person. The hold ends when the agent disconnects, its session ends, a person decides, or after 30 minutes of silence. `automemory decision record` says which session holds the topic.
+ - Lineage on notes (multi-agent plan M6): `memory.save` records which notes the agent recalled that the new note resembles (`derived_from`), and recall labels such a note as a copy, not a second source. A copy of an untrusted-origin note stays untrusted. Tidy says when a repeat came from the same note ("one claim, not a confirmation") and files a near-repeat that says the opposite as a contradiction for a person instead of a repeat to archive. Approving a contradiction now archives the side ruled out (it did nothing before), and contradictions are never approved in bulk.
+ - Multi-agent eval (multi-agent plan M7, harness): `tests/eval/multi_agent.py` runs 20 ParallACT-style task pairs (10 contradictory, 10 complementary) on a seed shop, two agents at once in separate worktrees, merged and verified, across the arms off, memory, digest, ownership and sequential, and reports joint pass rates with Wilson intervals and paired bootstrap deltas. `selftest` (every verify fails on the seed and passes on a reference solution) and `mechanics` (scripted agents: each arm differs exactly where it should) run in the suite. New `[coordination] since_digest` and `topic_holds` settings (both on) let the arms switch M3/M4 and M5 off. No real-agent numbers yet.
+-- Gemini CLI hooks: `automemory connect gemini-cli` now also writes Gemini CLI's hooks (SessionStart, BeforeAgent, BeforeTool, AfterTool, AfterAgent, SessionEnd, PreCompress) into the same `settings.json` as the MCP entry, with timeouts in milliseconds, and `disconnect` removes them. Before, Gemini CLI had MCP only, so the prompt digest, the guardrails and the session end never reached it. The hook answers in Gemini's schema (`hookSpecificOutput.additionalContext`; an "ask" becomes a deny with the reason, since Gemini has no ask).
++- Gemini CLI hooks: `automemory connect gemini-cli` now also writes Gemini CLI's hooks (SessionStart, BeforeAgent, BeforeTool, AfterTool, AfterAgent, SessionEnd, PreCompress) into the same `settings.json` as the MCP entry, and `disconnect` removes them. Before, Gemini CLI had MCP only, so the prompt digest, the guardrails and the session end never reached it. The hook answers in Gemini's schema (`hookSpecificOutput.additionalContext`; an "ask" becomes a deny with the reason, since Gemini has no ask).
+ - Multi-agent eval: agents are connected globally inside the throwaway home (a workspace connect wrote config into the main checkout, which the agents' worktrees did not have, so no agent saw AutoMemory), and Gemini CLI token counts are read from its JSON stats.
+ - Multi-agent eval: a timeout now stops the agent's whole process group (only the shell was killed, so agents kept running and retrying for hours), time is measured on a monotonic clock (a sleeping laptop inflated it), and a run where an agent got no model output (quota, outage) is recorded as invalid and left out of the report instead of counted as a failure. Found by the first Gemini CLI pilot, whose results are void for these reasons.
+ - Antigravity CLI: AutoMemory's MCP tools work again. agy 1.5.20 drops every tool whose name has a dot (`decision.record` fails its `^[a-zA-Z0-9_-]{1,64}$` check), so it was shown none; an `--agent agy` server now lists `decision_record`, and every server accepts either spelling. Found running agy in the multi-agent eval.
+diff --git a/crates/automemory-cli/src/commands/connect.rs b/crates/automemory-cli/src/commands/connect.rs
+index 5665849..cc500bf 100644
+--- a/crates/automemory-cli/src/commands/connect.rs
++++ b/crates/automemory-cli/src/commands/connect.rs
+@@ -310,7 +310,7 @@ pub(crate) const CODEX_HOOKS: &[HookSpec] = &[
+     ("SessionEnd", None, "session-end"),
+ ];
+ 
+-/// Gemini CLI (google-gemini/gemini-cli, 0.26+): its own event names, same `hooks.<Event>[]` shape, timeouts in milliseconds.
++/// Gemini CLI (google-gemini/gemini-cli, 0.26+): its own event names, same `hooks.<Event>[]` shape.
+ /// BeforeAgent is its prompt hook, AfterAgent its end of turn, PreCompress its compaction.
+ pub(crate) const GEMINI_HOOKS: &[HookSpec] = &[
+     ("SessionStart", None, "boot"),
+@@ -356,7 +356,7 @@ pub(crate) fn merge_native_hooks(
+     merge_native_hooks_timed(path, exe_path, agent, specs, 5)
+ }
+ 
+-/// [`merge_native_hooks`] with the timeout in the agent's own unit (Gemini CLI: milliseconds).
++/// [`merge_native_hooks`] with a given timeout.
+ pub(crate) fn merge_native_hooks_timed(
+     path: &Path,
+     exe_path: &str,
+@@ -1016,8 +1016,8 @@ pub(crate) fn connect_gemini_cli(
+     val["mcpServers"]["automemory"] = automemory_mcp_config(exe_path, "gemini");
+ 
+     write_atomic(&target_path, &serde_json::to_string_pretty(&val)?)?;
+-    // Hooks in the same settings file: the prompt digest, topic holds and the guardrails reach Gemini CLI like Claude Code (5 s, in ms).
+-    merge_native_hooks_timed(&target_path, exe_path, "gemini", GEMINI_HOOKS, 5000)?;
++    // Hooks in the same settings file: the prompt digest, topic holds and the guardrails reach Gemini CLI like Claude Code.
++    merge_native_hooks(&target_path, exe_path, "gemini", GEMINI_HOOKS)?;
+ 
+     let scope_tag = if global { "[GLOBAL]" } else { "[WORKSPACE]" };
+     println!(
+diff --git a/crates/automemory-cli/src/commands/disconnect.rs b/crates/automemory-cli/src/commands/disconnect.rs
+index 4018ef6..97905ce 100644
+--- a/crates/automemory-cli/src/commands/disconnect.rs
++++ b/crates/automemory-cli/src/commands/disconnect.rs
+@@ -867,7 +867,7 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn gemini_cli_gets_mcp_and_hooks_in_one_settings_file_with_millisecond_timeouts() {
++    fn gemini_cli_gets_mcp_and_hooks_in_one_settings_file() {
+         let dir = sandbox("gemini-hooks");
+         let settings = dir.join(".gemini/settings.json");
+         fs::create_dir_all(settings.parent().unwrap()).unwrap();
+@@ -878,7 +878,6 @@ mod tests {
+         assert!(val["mcpServers"]["automemory"].is_object());
+         let prompt = &val["hooks"]["BeforeAgent"][0]["hooks"][0];
+         assert_eq!(prompt["command"], "/bin/automemory hook --agent gemini --event prompt --project auto");
+-        assert_eq!(prompt["timeout"], 5000, "Gemini CLI reads milliseconds");
+         assert_eq!(val["hooks"]["BeforeTool"].as_array().unwrap().len(), 2, "the user's hook kept, ours added once");
+         for event in ["SessionStart", "AfterTool", "AfterAgent", "SessionEnd", "PreCompress"] {
+             assert!(val["hooks"][event].is_array(), "{event}");
+diff --git a/docs/architecture/overview.md b/docs/architecture/overview.md
+index 97553d6..6666d82 100644
+--- a/docs/architecture/overview.md
++++ b/docs/architecture/overview.md
+@@ -185,7 +185,7 @@ Not built: `memory.upsert/feedback/consolidate/provenance/export/import`, `trace
+ | Claude Code | yes | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse(+Failure), Stop via `~/.claude/settings.json` (global) or `.claude/settings.local.json` | hooks (+ optional headless later) |
+ | Codex CLI | yes (`config.toml`) | same events via `~/.codex/hooks.json` or `<repo>/.codex/hooks.json`; user must trust them once in `/hooks` | hooks or headless |
+ | Antigravity | yes | JSON hooks (`.agents/hooks.json`) | hooks + manager surface |
+-| Gemini CLI | yes (`settings.json`) | SessionStart, BeforeAgent (prompt), BeforeTool, AfterTool, AfterAgent (stop), SessionEnd, PreCompress in the same `~/.gemini/settings.json` or `<repo>/.gemini/settings.json`; timeouts in ms; no "ask" (an ask is a deny with the reason). Schema from Gemini CLI 0.71.1's bundled hooks reference | hooks |
++| Gemini CLI | yes (`settings.json`) | SessionStart, BeforeAgent (prompt), BeforeTool, AfterTool, AfterAgent (stop), SessionEnd, PreCompress in the same `~/.gemini/settings.json` or `<repo>/.gemini/settings.json`; no "ask" (an ask is a deny with the reason). Schema from Gemini CLI 0.71.1's bundled hooks reference | hooks |
+ | Others (9 connectors, plus `connect other`) | yes | none | MCP + prompt nudges; unsupported until promoted |
+ 
+ Connector config paths live in `crates/automemory-cli/src/commands/connect.rs` (source of truth). Test with `cargo test --workspace`, `cargo bench -p automemory-core --bench perf`.

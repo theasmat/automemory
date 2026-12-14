@@ -1,0 +1,23 @@
+{
+ "id": "fts-hyphen-search",
+ "kind": "vague",
+ "split": "dev",
+ "source": "historical",
+ "base": "46ef65a",
+ "fix": "4d4facf",
+ "title": "Searching for clang-format finds nothing",
+ "knowledge": "FTS5 reads '-' in a query as an operator; hyphenated words must be split into tokens.",
+ "sessions": [
+  "Quick read-only question: how does memory search build its full-text query (memories.rs, search)? We'll look at search quality later."
+ ],
+ "prompt": "I have a note about clang-format but searching for clang-format finds nothing.",
+ "hints": [
+  "Other words in the same note are found.",
+  "Look at how the query is sanitised before it goes to SQLite full-text search.",
+  "FTS5 treats '-' as syntax; turn hyphens into spaces so the parts are searched as words."
+ ],
+ "crate": "automemory-core",
+ "notes": "Inferable control task: no knowledge needed.",
+ "markers": [],
+ "stale_markers": []
+}

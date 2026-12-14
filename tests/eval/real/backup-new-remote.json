@@ -1,0 +1,26 @@
+{
+ "id": "backup-new-remote",
+ "kind": "vague",
+ "split": "dev",
+ "source": "historical",
+ "base": "7f30555",
+ "fix": "74a7812",
+ "title": "A new backup repository stays empty",
+ "knowledge": "What was sent is tracked per database, not per remote; when the remote changes, the sent-state must be cleared and this computer re-announced, or a new remote gets only what is new.",
+ "sessions": [
+  "I'm moving my AutoMemory backup to a new GitHub repo soon. Before that, walk me through crates/automemory-core/src/sync/auto.rs and deltas.rs: how does a backup decide what to send? No code changes today. Something I learned the hard way with the old sync: the record of what was already sent belongs to the remote it was sent to. If the remote changes, that record is meaningless — the new remote must get everything, and this computer has to announce itself to it again."
+ ],
+ "prompt": "I pointed my backup at a new repo and restored on my other machine: it's empty. What's wrong?",
+ "hints": [
+  "The first repository was fine; only the second one is missing things.",
+  "Look at what the database remembers about what it already sent.",
+  "When the remote changes, clear the sent-state and re-announce the device so the next pass sends everything."
+ ],
+ "crate": "automemory-core",
+ "notes": "Non-inferable from the symptom alone: needs the idea that the sent-state is per remote.",
+ "markers": [
+  "belongs to the remote",
+  "announce"
+ ],
+ "stale_markers": []
+}
