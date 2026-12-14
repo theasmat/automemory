@@ -227,3 +227,19 @@ use was what it found about the eval itself:
 - Harness fixes found by it: the probe for labels ran after the last session (it now runs before), a long task's failure reason named a
   passing part, a background git process broke the connect file walk, and one run was invalid from a network drop.
 
+
+## Real-task slice (14 Dec 2026)
+
+Five dev tasks not in the pilot (`backup-look-no-key`, `backup-new-remote`, `backup-turn-end-flush`, `claude-md-refresh`, `claude-md-refresh-stale`), Claude Code, arms `off`, `notes` and `automemory`, one run each, hint ladder of 3. `fts-hyphen-search` was left out (its base writes the macOS keychain).
+
+| arm | pass at once | within 3 hints | mean hints | tokens/run (median) |
+|---|---|---|---|---|
+| off | 2/5 (12%-77%) | 5/5 | 1.0 | 1.68M |
+| NOTES.md hand-off | 4/5 (38%-96%) | 5/5 | 0.2 | 1.24M |
+| AutoMemory | 2/5 (12%-77%) | 4/5 | 1.4 | 1.32M |
+
+Paired against `off`: `notes` +40% at once (0% to +80%), `automemory` +0%. Five tasks and one run each: the intervals overlap, so this shows no gain for AutoMemory; it does not show a loss.
+
+What failed, by label (runs that failed at once): `off` 3 "no memory"; `notes` 1 "shown, not used"; `automemory` 1 "not captured" (`backup-look-no-key`: the earlier session's rule never reached the last session, the read-only-session gap from the pilot) and 2 "shown, not used" (`backup-new-remote`, `claude-md-refresh`: the memory was in what the session was shown and the agent did not act on it).
+
+Reading: the cheap competitor (a `NOTES.md` hand-off) beat AutoMemory on this slice. Two of AutoMemory's three misses had the knowledge in front of the agent, so the next work is how it is worded and placed (more than what is stored), plus the read-only-session capture. Run the rest of the dev split and 3 runs per task before drawing a number from this.
