@@ -954,7 +954,17 @@ fn save_session_checkpoint(db: &Database, session_id: &str, project_id: Option<&
             "device": automemory_core::resume::device_label(db),
         });
         let status_text = mem.content.clone();
+        let metadata = mem.metadata.clone();
         let _ = db.save_memory(&mem);
+        // The task itself, in the user's words, in its own memory so the edit checkpoint stays about what changed.
+        if let Some(text) = automemory_core::resume::asked_edited_text(db, session_id) {
+            if let Ok(mut ask) = engine.synthesize_milestone_memory(&digest, Some("Session checkpoint")) {
+                ask.summary = format!("Session checkpoint ask {short}");
+                ask.content = text;
+                ask.metadata = metadata;
+                let _ = db.save_memory(&ask);
+            }
+        }
         draft_status(db, project_id, session_id, &status_text);
     }
 }

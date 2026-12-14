@@ -72,7 +72,7 @@ Agents emit native events → adapter normalizes → pipeline runs ordered handl
 | `boot` | SessionStart | Silent by default; with `boot_injection` prints token-capped constitution + recent decisions |
 | `pre-tool` | PreToolUse | Gate: guardrail → custom exec (Tracewise's lock answer merged in) |
 | `post-tool`, `post-tool-fail` | PostToolUse | Append outcome (exit code, stderr) to ledger; failures feed the failure catalog |
-| `task-done` / `stop` | Stop | Distill and save a `Session checkpoint` memory if the session edited files (a session that only talked saves one holding the user's own words, when they asked something of 60 characters or more) (locks, when Tracewise is there, are released by it); `stop` blocks if a review is owed |
+| `task-done` / `stop` | Stop | Distill and save a `Session checkpoint` memory if the session edited files (plus a `Session checkpoint ask` memory with the user's words, so a later "continue" session still gets the task) (a session that only talked saves one holding the user's own words, when they asked something of 60 characters or more) (locks, when Tracewise is there, are released by it); `stop` blocks if a review is owed |
 | `session-end` | SessionEnd | Hand-off and sync (Tracewise releases the session's locks) |
 | `pre-commit` | PreCommit | Gate over staged files; Tracewise's answer is merged in. `connect` installs a git pre-commit block that shows the warning in the commit output and blocks only when the hook answers deny (Strict mode); it fails open |
 | `post-commit` | PostCommit | Flip linked memories to `changed`; distill |

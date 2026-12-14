@@ -136,13 +136,19 @@ pub fn build_resume(db: &Database, project_id: Option<&str>, session_id: &str, c
         .filter(|m| m.summary.starts_with("Session checkpoint"))
         .filter(|m| m.metadata.get("session").and_then(|s| s.as_str()) != Some(session_id))
         .collect::<Vec<_>>();
-    // A talk-only session must not hide where an editing session stopped: the two are told apart, each newest of its kind.
+    // What the user asked in the last few sessions, edited or not, oldest first: the plan is in the first, the later ones only say "continue".
+    // A talk-only session must not hide where an editing session stopped, and an editing one must not hide the plan.
+    let (earlier, checkpoint): (Vec<_>, Vec<_>) = checkpoint.into_iter().partition(|m| m.content.starts_with(ASKED_EDITED_PREFIX));
     let (asked, edited): (Vec<_>, Vec<_>) = checkpoint.into_iter().partition(|m| m.content.starts_with(ASKED_PREFIX));
     let checkpoint = edited.into_iter().max_by_key(|m| m.updated_at);
-    let asked = asked.into_iter().filter(|a| checkpoint.as_ref().is_none_or(|c| a.updated_at > c.updated_at)).max_by_key(|m| m.updated_at);
-    if let Some(m) = asked {
-        let device = m.metadata.get("device").and_then(|d| d.as_str()).unwrap_or("another session");
-        lines.push(format!("Last session asked ({device}, {}), no files changed: {}", ago(m.updated_at), clip(m.content.trim_start_matches(ASKED_PREFIX), ASKED_CLIP)));
+    let mut asks: Vec<(chrono::DateTime<chrono::Utc>, bool, String)> = earlier.iter().map(|m| (m.updated_at, true, m.content.trim_start_matches(ASKED_EDITED_PREFIX).to_string())).collect();
+    asks.extend(asked.iter().map(|m| (m.updated_at, false, m.content.trim_start_matches(ASKED_PREFIX).to_string())));
+    asks.sort_by_key(|a| std::cmp::Reverse(a.0));
+    asks.truncate(EARLIER_ASKS);
+    asks.reverse();
+    for (at, edited, text) in &asks {
+        let note = if *edited { "" } else { ", no files changed" };
+        lines.push(format!("Asked in an earlier session ({}{note}): {}", ago(*at), clip(text, ASKED_CLIP)));
     }
     if let Some(m) = checkpoint {
         let device = m.metadata.get("device").and_then(|d| d.as_str()).unwrap_or("another session");
@@ -320,12 +326,34 @@ mod tests {
         db.save_memory_direct(&cp("edit", "Edited 2 file(s): a.rs, b.rs.", now - chrono::Duration::minutes(10))).unwrap();
         db.save_memory_direct(&cp("talk", &asked_text(&db, "talk").unwrap(), now)).unwrap();
         let pack = build_resume(&db, None, "next", Path::new("/tmp")).unwrap();
-        assert!(pack.contains("Last session asked") && pack.contains("managed block") && pack.contains("no files changed"), "{pack}");
+        assert!(pack.contains("Asked in an earlier session") && pack.contains("managed block") && pack.contains("no files changed"), "{pack}");
         assert!(pack.contains("Edited 2 file(s): a.rs, b.rs."), "the talk-only session hides where the editing one stopped: {pack}");
-        // An editing session newer than the talk one makes the talk line stale: it is dropped.
+        // An editing session newer than the talk one does not hide it: the plan may be in the talk-only one.
         db.save_memory_direct(&cp("edit2", "Edited 1 file(s): c.rs.", now + chrono::Duration::minutes(5))).unwrap();
         let pack = build_resume(&db, None, "next", Path::new("/tmp")).unwrap();
-        assert!(!pack.contains("Last session asked") && pack.contains("c.rs"), "{pack}");
+        assert!(pack.contains("managed block") && pack.contains("c.rs"), "{pack}");
+    }
+
+    #[test]
+    fn the_plan_from_a_session_that_edited_reaches_a_later_session_that_was_only_told_to_continue() {
+        use crate::models::*;
+        let db = Database::open_in_memory().unwrap();
+        let home = Path::new("/nonexistent-home");
+        let plan = format!("Three problems: 1. never create a key. 2. belongs to the remote. {} 3. schedule one catch-up pass. Do problem 1 today.", "x".repeat(700));
+        crate::baton::remember_prompt(&db, "s1", &plan, home);
+        crate::baton::remember_prompt(&db, "s2", "Continue with the backup work: do the next problem, with a test.", home);
+        let now = Utc::now();
+        let ask = |session: &str, at: DateTime<Utc>| Memory {
+            id: session.into(), scope: MemoryScope::Global, project_id: None, memory_type: MemoryType::Observation, content: asked_edited_text(&db, session).unwrap(),
+            summary: format!("Session checkpoint ask {session}"), confidence: 0.5, importance: 0.5, freshness: 1.0, status: MemoryStatus::Active,
+            source_kind: MemorySourceKind::Agent, version: Some(1), created_at: at, updated_at: at, last_recalled_at: None,
+            tags: vec![], entities: vec![], metadata: serde_json::json!({ "session": session, "device": "mac" }),
+        };
+        db.save_memory_direct(&ask("s1", now - chrono::Duration::minutes(20))).unwrap();
+        db.save_memory_direct(&ask("s2", now - chrono::Duration::minutes(10))).unwrap();
+        let pack = build_resume(&db, None, "s3", Path::new("/tmp")).unwrap();
+        assert!(pack.contains("never create a key") && pack.contains("catch-up pass"), "the whole plan, past the old 600-character cut: {pack}");
+        assert!(pack.find("never create a key") < pack.find("Continue with the backup"), "oldest first: {pack}");
     }
 
     #[test]
@@ -362,10 +390,15 @@ mod tests {
 
 /// Marks a checkpoint of a session that changed no file: it holds what the user asked, in their words.
 pub const ASKED_PREFIX: &str = "No files changed. The user asked: ";
+/// Marks what the user asked a session that did edit files. The edit checkpoint says what changed; this keeps the task, which a later
+/// "continue" session never repeats (the real-task eval's long tasks, 14 Dec 2026).
+pub const ASKED_EDITED_PREFIX: &str = "The user asked: ";
+/// How many such earlier asks a resume pack carries.
+const EARLIER_ASKS: usize = 3;
 /// A prompt shorter than this is a nudge ("continue", "yes"), not a task or a rule worth carrying.
 const ASKED_MIN_CHARS: usize = 60;
 /// How much of what the user asked the resume pack carries (a task plus its rule fits; a long paste does not).
-const ASKED_CLIP: usize = 700;
+const ASKED_CLIP: usize = 1500;
 
 /// The user's own words to a session that edited nothing (its goal, and the latest ask when different), or `None` when there is nothing
 /// worth carrying. The prompts were cleaned of secrets when they were kept.
@@ -377,6 +410,11 @@ pub fn asked_text(db: &Database, session_id: &str) -> Option<String> {
         t.push_str(&format!(" Latest ask: {a}"));
     }
     Some(t)
+}
+
+/// What the user asked a session that edited files (see `ASKED_EDITED_PREFIX`), or `None` for a nudge.
+pub fn asked_edited_text(db: &Database, session_id: &str) -> Option<String> {
+    asked_text(db, session_id).map(|t| t.replacen(ASKED_PREFIX, ASKED_EDITED_PREFIX, 1))
 }
 
 /// What a session checkpoint says: the files edited (relative to the project), whether the tests passed, what is still failing, and the next step on the

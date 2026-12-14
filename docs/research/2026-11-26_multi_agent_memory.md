@@ -267,3 +267,14 @@ Fix: a session that edited nothing now saves a checkpoint holding the user's wor
 Paired against `off`: notes +50% (+25 to +75), automemory +31% (+12 to +53). Both use about half the tokens of `off`. Failures at once: `off` 9 no memory; `notes` 1 shown, not used; `automemory` 2 not captured, 1 captured but not shown, 3 shown, not used.
 
 Reading: AutoMemory helps against nothing, but the `NOTES.md` hand-off is still ahead (94% vs 68%). The two long tasks (`backup-hardening`, `agent-adapters`) are where AutoMemory fell behind: `notes` passed both, `automemory` failed both. Of its misses, 3 were "shown, not used" and 2 "not captured", so the next work is capture on long tasks and how a carried rule is worded. One run per task, so intervals are wide; the held-out 10 are not run.
+
+### Long tasks fixed (14 Dec 2026)
+
+Why AutoMemory failed the two long tasks: the plan was set in session 1 and later sessions only said "continue". The goal was clipped at 600 characters (the plan was about 900), an editing session saved only its file list, and a talk-only note was hidden by any newer editing checkpoint. After the fix (goal 1,500 characters; an editing session saves what the user asked; the pack carries the last three asks, oldest first) the two tasks were re-run on the `automemory` arm:
+
+| task | before | after |
+|---|---|---|
+| backup-hardening | fail, hint 2 (not captured) | pass at once |
+| agent-adapters | fail, hint 1 | pass at once (after a second change: the first still hid a talk-only plan) |
+
+One run each, and the fixes were made while looking at these two tasks, so this shows the cause was real, not that the gain will hold on the held-out tasks. With the two re-runs `automemory` is 15/19 runs at once on the dev split; the next check is the held-out 10.

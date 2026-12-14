@@ -35,13 +35,13 @@ def main():
         rep.check("KIWI-77" in out and "no files changed" in out, "the next session is told what the talk-only session was told", out[:400])
         rep.check("Session checkpoint nudge-1" not in str(sb.mcp("memory.search", query="Session checkpoint")), "a bare 'continue' leaves nothing")
 
-        # An editing session after it: its checkpoint is shown, and the older talk line is dropped.
+        # An editing session after it: its checkpoint is shown, and the older talk line stays beside it.
         sb.hook("claude", "prompt", {"session_id": "edit-1", "prompt": "Implement the discount code change in the cart module please", "cwd": str(sb.project)})
         for i in range(2):
             sb.hook("claude", "post-tool", {"session_id": "edit-1", "tool_name": "Edit", "tool_input": {"file_path": f"src/m{i}.rs"}, "tool_response": {}})
         sb.hook("claude", "stop", {"session_id": "edit-1", "stop_hook_active": False})
         out = boot(sb, "next-2")
-        rep.check("Edited 2 file(s)" in out and "KIWI-77" not in out, "a newer editing session replaces the talk-only line", out[:400])
+        rep.check("Edited 2 file(s)" in out and "KIWI-77" in out, "a newer editing session does not hide what the talk-only one was told", out[:400])
 
         # A talk-only session after an editing one must not hide it.
         talk(sb, "talk-2", "Explain how the cart totals are computed and why rounding happens at the end, in detail please.")
