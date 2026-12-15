@@ -28,7 +28,7 @@ def text_of(out, style):
         return ""
     if style == "native":
         h = out.get("hookSpecificOutput", {})
-        return h.get("permissionDecisionReason") or h.get("additionalContext") or ""
+        return h.get("permissionDecisionReason") or h.get("additionalContext") or out.get("reason", "")
     return out.get("reason", "")
 
 

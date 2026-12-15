@@ -4,6 +4,10 @@ What has shipped, by area. Dates are in `git log`. Open work: [docs/roadmap.md](
 
 ## Memory quality plan, step 1 (recall eval)
 
+### Added
+- After each Stop, Claude Code projects get a "Where we left off" block in `CLAUDE.local.md` (the plan in the user's words, the last session, the brief), so the next session starts informed even when its hooks do not run. The file is kept out of git (`.git/info/exclude`), your own text in it is kept, and `automemory disconnect` removes the block.
+- A session that edited files and left no status or next step on the brief is asked once, at Stop, to leave its hand-off with `continuity.brief` (what is done, what is left, any rule still in force). Turn it off with `AUTOMEMORY_HANDOFF_NUDGE=0`.
+
 ### Fixed
 - A task set in one session and followed by sessions that only said "continue" was lost: the goal was cut at 600 characters, a session that edited files saved only its file list, and a talk-only note was hidden once a newer editing session existed. The goal is now kept to 1,500 characters, an editing session also saves what the user asked, and the resume pack carries the last three asks of any session, oldest first. In the real-task eval the two long tasks went from failing to passing at once.
 - A session that only talked (read, answered, no file edited) now hands the user's words to the next session. Before, only edits left a checkpoint, so a rule stated in a read-only session ("background for later") reached nobody; the real-task eval found it in three of three AutoMemory misses. The checkpoint holds the user's first prompt and latest ask (secrets removed, 60 characters or more) and the resume pack shows it as "Last session asked … no files changed", never in place of an editing session's checkpoint. This text now syncs through the encrypted vault like other checkpoints. The eval's "shown" label used the whole transcript, so the agent reading the code counted as memory showing it; it now uses what the hooks hand a new session.

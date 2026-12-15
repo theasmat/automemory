@@ -454,6 +454,8 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
         run_post_tool_distillation(&db, &session_id);
         if canonical == Some(CanonicalEvent::Stop) {
             save_session_checkpoint(&db, &session_id, effective_project_id, &root_dir());
+            // Where the work stands, in the file the next Claude Code session reads before any hook runs.
+            super::rules_export::refresh_work(&db, effective_project_id, Path::new(&project_root));
         }
     }
 
@@ -475,7 +477,7 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
             .as_ref()
             .filter(|a| a.decision == automemory_core::companion::Decision::Deny)
             .and_then(|a| a.reason.clone());
-        let owed = match (pending_work_nudge(&db, effective_project_id, &session_id), companion_owed) {
+        let owed = match (pending_work_nudge(&db, effective_project_id, &session_id).or_else(|| handoff_nudge(&db, effective_project_id, &session_id)), companion_owed) {
             (Some(a), Some(b)) => Some(format!("{a} {b}")),
             (a, b) => a.or(b),
         };
@@ -834,6 +836,26 @@ fn pending_work_nudge(db: &Database, project_id: Option<&str>, session_id: &str)
     } else {
         Some(format!("Pending work: {}.", items.join("; ")))
     }
+}
+
+/// A session that changed files and left no status or next step on the brief owes the next session its hand-off. The agent knows what is done
+/// and what is left; the checkpoint only knows which files changed. Asked once per session (the reminder is not repeated), so it never traps a Stop.
+fn handoff_nudge(db: &Database, project_id: Option<&str>, session_id: &str) -> Option<String> {
+    use automemory_core::continuity::ItemKind;
+    if session_id == "unknown-session" || project_id.is_none_or(|p| p.starts_with("folder:")) || std::env::var("AUTOMEMORY_HANDOFF_NUDGE").is_ok_and(|v| v == "0") {
+        return None;
+    }
+    let digest = automemory_core::extraction::TimeSpanDigestEngine::new(db).generate_session_digest(session_id).ok()?;
+    if digest.metrics.edits_count == 0 {
+        return None;
+    }
+    let written = db.brief_list(project_id, false).unwrap_or_default().iter().any(|i| {
+        i.session.as_deref() == Some(session_id) && i.author != "checkpoint" && matches!(i.kind, ItemKind::Status | ItemKind::Next)
+    });
+    if written {
+        return None;
+    }
+    Some("Before you stop, leave the hand-off for the next session: call continuity.brief with action add and items of kind status (what is done), next (what is left) and constraint (any rule the user gave that still applies), one short sentence each.".to_string())
 }
 
 /// Staged (to-be-committed) files for PreCommit checks.

@@ -48,6 +48,8 @@ enum Removal {
     GitHook(PathBuf),
     /// Remove our marked block from an agent instruction file (the rest of the file stays).
     RulesBlock(PathBuf, &'static str),
+    /// The "where we left off" block in `CLAUDE.local.md`.
+    WorkBlock(PathBuf),
     /// Strip `[mcp_servers.automemory]` tables from a Codex `config.toml`.
     CodexToml(PathBuf),
     /// Delete the OpenCode hooks plugin while it is still the one `connect` wrote.
@@ -504,6 +506,7 @@ fn apply(op: &Removal) -> Result<bool> {
             let t = super::rules_export::TARGETS.iter().find(|t| t.path == *path).expect("known target");
             super::rules_export::remove_one(root, t)
         }
+        Removal::WorkBlock(root) => super::rules_export::remove_work(root),
         Removal::CodexToml(p) => super::connect::strip_codex_toml(p),
         Removal::OpenCodePlugin(p) => match fs::read_to_string(p) {
             Ok(text) if super::connect::is_our_opencode_plugin(&text) => {
@@ -535,6 +538,7 @@ fn describe(op: &Removal) -> String {
         Removal::OwnedFile(p, _) => format!("generated file {}", p.display()),
         Removal::GitHook(p) => format!("git post-commit and pre-commit blocks in {}", p.display()),
         Removal::RulesBlock(root, path) => format!("AutoMemory block in {}", root.join(path).display()),
+        Removal::WorkBlock(root) => format!("AutoMemory block in {}", root.join(super::rules_export::WORK_FILE).display()),
         Removal::CodexToml(p) => format!("Codex MCP table in {}", p.display()),
         Removal::OpenCodePlugin(p) => format!("OpenCode hooks plugin {}", p.display()),
     }
@@ -582,6 +586,7 @@ fn present(op: &Removal) -> bool {
         Removal::OwnedFile(p, expected) => fs::read_to_string(p).is_ok_and(|t| &t == expected),
         Removal::OpenCodePlugin(p) => fs::read_to_string(p).is_ok_and(|t| super::connect::is_our_opencode_plugin(&t)),
         Removal::RulesBlock(root, path) => fs::read_to_string(root.join(path)).is_ok_and(|t| t.contains("<!-- automemory:begin")),
+        Removal::WorkBlock(root) => fs::read_to_string(root.join(super::rules_export::WORK_FILE)).is_ok_and(|t| t.contains("<!-- automemory:work begin")),
         Removal::GitHook(root) => {
             let git = automemory_core::sync::GitSync::resolve_git_canonical_root(root).unwrap_or(root.clone());
             ["post-commit", "pre-commit"].iter().any(|h| {
@@ -607,6 +612,7 @@ pub fn inventory(home: &Path, cwd: &Path) -> Vec<String> {
     // The workspace's git hooks and agent-file blocks are registrations too (the dry-run lists and counts them).
     let mut extra = vec![Removal::GitHook(cwd.to_path_buf())];
     extra.extend(super::rules_export::TARGETS.iter().map(|t| Removal::RulesBlock(super::rules_export::repo_root(cwd), t.path)));
+    extra.push(Removal::WorkBlock(super::rules_export::repo_root(cwd)));
     for op in extra {
         if present(&op) {
             found.push(format!("workspace: {}", describe(&op)));
@@ -656,6 +662,9 @@ fn run(home: &Path, cwd: &Path, agent: &str, global: bool, everywhere: bool, dry
                 if all || ids.iter().any(|i| i == t.agent) {
                     ops.push(Removal::RulesBlock(super::rules_export::repo_root(cwd), t.path));
                 }
+            }
+            if all || ids.iter().any(|i| i == "claude") {
+                ops.push(Removal::WorkBlock(super::rules_export::repo_root(cwd)));
             }
         }
         for op in ops {

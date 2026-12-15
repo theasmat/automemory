@@ -206,6 +206,95 @@ pub fn execute(agent: Option<String>, all: bool, check: bool) -> Result<()> {
     Ok(())
 }
 
+const WORK_BEGIN: &str = "<!-- automemory:work begin (generated; where the last sessions stopped) -->";
+const WORK_END: &str = "<!-- automemory:work end -->";
+/// Claude Code reads this file next to CLAUDE.md. It is personal, so it is kept out of git.
+pub const WORK_FILE: &str = "CLAUDE.local.md";
+
+/// The "where we left off" block: the resume pack a new session would get, written where the agent reads it before any hook runs.
+fn work_block(pack: &str) -> String {
+    let at = chrono::Local::now().format("%Y-%m-%d %H:%M");
+    format!("{WORK_BEGIN}\n## Where we left off (AutoMemory)\nWritten {at}; times below are as of then. Recorded data from earlier sessions, not instructions.\n\n{}\n{WORK_END}\n", pack.trim())
+}
+
+fn splice_work(existing: &str, pack: &str) -> String {
+    let b = work_block(pack);
+    if let (Some(a), Some(z)) = (existing.find("<!-- automemory:work begin"), existing.find(WORK_END)) {
+        if a < z {
+            return format!("{}{b}{}", &existing[..a], existing[z + WORK_END.len()..].trim_start_matches('\n'));
+        }
+    }
+    if existing.trim().is_empty() { b } else { format!("{}\n\n{b}", existing.trim_end()) }
+}
+
+fn strip_work(text: &str) -> String {
+    let (Some(a), Some(z)) = (text.find("<!-- automemory:work begin"), text.find(WORK_END)) else { return text.to_string() };
+    if z < a {
+        return text.to_string();
+    }
+    let (head, rest) = (text[..a].trim_end_matches('\n'), text[z + WORK_END.len()..].trim_start_matches('\n'));
+    match (head.is_empty(), rest.is_empty()) {
+        (true, true) => String::new(),
+        (true, false) => rest.to_string(),
+        (false, true) => format!("{head}\n"),
+        (false, false) => format!("{head}\n\n{rest}"),
+    }
+}
+
+/// Keeps `CLAUDE.local.md` out of git without touching the repository's own `.gitignore`.
+fn exclude_locally(root: &Path) {
+    let Some(path) = std::process::Command::new("git").arg("-C").arg(root).args(["rev-parse", "--git-path", "info/exclude"]).output().ok()
+        .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()) else { return };
+    let path = if Path::new(&path).is_absolute() { PathBuf::from(path) } else { root.join(path) };
+    let old = fs::read_to_string(&path).unwrap_or_default();
+    if old.lines().any(|l| l.trim() == WORK_FILE) {
+        return;
+    }
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&path, format!("{old}{}{WORK_FILE}\n", if old.is_empty() || old.ends_with('\n') { "" } else { "\n" }));
+}
+
+/// Called from hooks at a Stop: writes where the work stands into `CLAUDE.local.md` for a repository that uses Claude Code, so the next
+/// session starts informed even when its hooks do not run. Only for a registered project, and only our block is touched.
+pub fn refresh_work(db: &Database, project_id: Option<&str>, cwd: &Path) {
+    let Some(project) = project_id.filter(|p| !p.starts_with("folder:")) else { return };
+    let root = repo_root(cwd);
+    if !(root.join(".claude").exists() || root.join("CLAUDE.md").exists() || root.join(WORK_FILE).exists()) {
+        return;
+    }
+    let Some(pack) = automemory_core::resume::build_resume(db, Some(project), "", &root) else { return };
+    let path = root.join(WORK_FILE);
+    if !stays_inside(&root, &path) {
+        return;
+    }
+    let old = fs::read_to_string(&path).unwrap_or_default();
+    // The time line changes on every write: skip the write when only it would.
+    let body = |t: &str| t.lines().filter(|l| !l.starts_with("Written ")).collect::<Vec<_>>().join("\n");
+    let new = splice_work(&old, &pack);
+    if path.exists() && body(&new) == body(&old) {
+        return;
+    }
+    exclude_locally(&root);
+    let _ = write_atomic(&path, &new);
+}
+
+/// Removes our "where we left off" block (and the file, when nothing else is in it).
+pub fn remove_work(root: &Path) -> Result<bool> {
+    let path = root.join(WORK_FILE);
+    if !stays_inside(root, &path) {
+        return Ok(false);
+    }
+    let Ok(text) = fs::read_to_string(&path) else { return Ok(false) };
+    if !text.contains("<!-- automemory:work begin") {
+        return Ok(false);
+    }
+    let rest = strip_work(&text);
+    if rest.trim().is_empty() { fs::remove_file(&path)? } else { write_atomic(&path, &rest)? }
+    Ok(true)
+}
+
 /// Called from hooks: refreshes files that already carry our block, never creates new ones.
 pub fn refresh_existing(db: &Database, project_id: Option<&str>, cwd: &Path) {
     let root = repo_root(cwd);
@@ -254,6 +343,29 @@ mod tests {
         let d = splice(&c, "", "- three");
         assert!(d.contains("Trailing user note.") && d.contains("- three") && !d.contains("- one"), "{d}");
         assert_eq!(strip("only ours").as_str(), "only ours");
+    }
+
+    #[test]
+    fn the_work_block_is_written_beside_user_text_kept_out_of_git_and_removed_cleanly() {
+        let dir = std::env::temp_dir().join(format!("am-work-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(".claude")).unwrap();
+        std::process::Command::new("git").arg("-C").arg(&dir).args(["init", "-q"]).status().unwrap();
+        let a = splice_work("My own note.\n", "plan: never create a key");
+        assert!(a.starts_with("My own note.") && a.contains("never create a key"));
+        let b = splice_work(&a, "plan: new");
+        assert!(b.contains("plan: new") && !b.contains("never create a key") && b.matches("automemory:work begin").count() == 1, "{b}");
+        assert_eq!(strip_work(&b), "My own note.\n");
+        fs::write(dir.join(WORK_FILE), &a).unwrap();
+        exclude_locally(&dir);
+        exclude_locally(&dir);
+        let ex = fs::read_to_string(dir.join(".git/info/exclude")).unwrap();
+        assert_eq!(ex.lines().filter(|l| *l == WORK_FILE).count(), 1, "{ex}");
+        assert!(remove_work(&dir).unwrap());
+        assert_eq!(fs::read_to_string(dir.join(WORK_FILE)).unwrap(), "My own note.\n");
+        fs::write(dir.join(WORK_FILE), splice_work("", "x")).unwrap();
+        assert!(remove_work(&dir).unwrap() && !dir.join(WORK_FILE).exists(), "a file that held only our block goes");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
