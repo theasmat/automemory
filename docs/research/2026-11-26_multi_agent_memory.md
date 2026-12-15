@@ -303,3 +303,18 @@ The label means only that the rule reached the agent and the run failed; it does
 So these are not wording failures and the pack text was not changed. A better label would split "shown, not applied" from "applied in part", which needs the diff read against the rule; not built.
 
 The label is now split (`tests/eval/real_run.py`): "shown, applied in part" when the last session, before any hint, changed a source file the real fix changed, and "shown, not applied" when it changed none of them. It is a file-level proxy, not a reading of the code: for `shellcraft-polish` the real fix spans many files, so "applied in part" is a loose test there. Past runs keep the old label in `real_tasks.csv`; read against their diffs the three held-out misses would be "applied in part" (each changed files the fix changed).
+
+## Hand-off file and Stop request (15 Dec 2026)
+
+Change: after each Stop, `CLAUDE.local.md` gets a "Where we left off" block (kept out of git), and a session that edited files and wrote no status or next step is asked once at Stop to leave one with `continuity.brief`. The `automemory` arm was re-run on all 24 dev and held-out tasks (one run each, 3 hints); `off` and `notes` are the earlier runs.
+
+| arm | pass at once, 24 tasks |
+|---|---|
+| off | 11/24 (46%) |
+| notes | 21/24 (88%) |
+| automemory, before this change (after the long-task fix) | 20/24 (83%) |
+| automemory, with it | 21/24 (88%) |
+
+Mean hints 0.13; median tokens 0.88M. Agents now call `continuity.brief` (1.0 MCP calls a run against 0.6 before), so the request works. Misses: `backup-new-remote` (the one both memory arms failed), `unregistered-folder-scope` and `unregistered-scope-stale` (both "applied in part": the agent changed files the real fix changed, and missed the prompt-hook route).
+
+Reading: AutoMemory now matches `NOTES.md` and is well ahead of no memory. The gain over the previous AutoMemory run is one task, within the noise of a single run, so it is not shown to come from this change. The earlier gap is gone; a repeat run would say whether it stays gone.
