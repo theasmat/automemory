@@ -350,6 +350,8 @@ def run(args) -> int:
     if not new and open(out).readline().strip().split(",") != FIELDS:
         sys.exit(f"{out} has other columns; pass a new --out")
     keep = Path(args.keep_logs) if args.keep_logs else None
+    # A long run that was stopped carries on where it stopped: a (task, arm, run) with a valid row is not run again.
+    done = set() if new else {(r["task"], r["arm"], int(r["run"])) for r in csv.DictReader(open(out)) if not r["reason"].startswith("invalid")}
     with open(out, "a", newline="") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS)
         if new:
@@ -357,6 +359,8 @@ def run(args) -> int:
         for r in range(1, args.runs + 1):
             for t in tasks:
                 for arm in (arms if r % 2 else list(reversed(arms))):
+                    if (t["id"], arm, r) in done:
+                        continue
                     row = run_task(t, arm, r, args.agent, cmd, resume, args.timeout, args.hints, keep, Path(args.root) if args.root else None)
                     w.writerow(row)
                     f.flush()

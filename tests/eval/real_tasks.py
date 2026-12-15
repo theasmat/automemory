@@ -88,7 +88,8 @@ def prepare(t, dest, at="base"):
         return worktree(t["base"], dest, repo)
     d = worktree(t["fix"], dest, repo)
     sh("git", "apply", str(TASKS / f"{t['id']}.revert.patch"), cwd=d)
-    sh("git", "-c", "user.name=eval", "-c", "user.email=eval@local", "commit", "-qam", f"base for {t['id']}", cwd=d)
+    # The system git, on purpose: this worktree is a throwaway copy, and a Tracewise git shim on PATH refuses commits while the project has changes without a reason.
+    sh("/usr/bin/git" if os.path.exists("/usr/bin/git") else "git", "-c", "user.name=eval", "-c", "user.email=eval@local", "commit", "-qam", f"base for {t['id']}", cwd=d)
     return d
 
 

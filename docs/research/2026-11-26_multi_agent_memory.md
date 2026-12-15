@@ -318,3 +318,7 @@ Change: after each Stop, `CLAUDE.local.md` gets a "Where we left off" block (kep
 Mean hints 0.13; median tokens 0.88M. Agents now call `continuity.brief` (1.0 MCP calls a run against 0.6 before), so the request works. Misses: `backup-new-remote` (the one both memory arms failed), `unregistered-folder-scope` and `unregistered-scope-stale` (both "applied in part": the agent changed files the real fix changed, and missed the prompt-hook route).
 
 Reading: AutoMemory now matches `NOTES.md` and is well ahead of no memory. The gain over the previous AutoMemory run is one task, within the noise of a single run, so it is not shown to come from this change. The earlier gap is gone; a repeat run would say whether it stays gone.
+
+## Codex pairs on the Codex plan (15 Dec 2026): stopped by the usage limit
+
+Two Codex agents at once on related tasks (`multi_agent.py run --agent codex --login`), no memory against ownership, 8 pairs, 2 runs each planned. Seven pairs gave a valid first run before Codex answered "You've hit your usage limit" (the runner marks the rest invalid: 18 runs, no model output). Valid result: off 5/7 and ownership 5/7 joint passes, both failing the same two contradictory pairs (`c01`, `c02`). That is no difference and too few pairs to say anything. The test needs to be re-run when the Codex limit resets; it is not evidence either way.
