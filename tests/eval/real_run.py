@@ -27,7 +27,8 @@ Labels (a failed run, from what the last session saw before any hint; markers ar
   not captured        the knowledge is nowhere the last session could get it (AutoMemory: not in what a new session is shown, nor found
                       by search; notes: not in NOTES.md)
   captured, not shown it was there, but the last session was not shown it (or did not read it)
-  shown, not used     the last session saw it and still failed
+  shown, applied in part  the last session saw it, changed a file the real fix changed, and still failed (an incomplete fix, not an ignored rule)
+  shown, not applied  the last session saw it and changed none of the files the real fix changed
   stale shown         the last session saw the older rule a newer one reversed
   no memory           off arm
 """
@@ -218,7 +219,19 @@ def search(repo: Path, home: Path, harness: dict, words: list[str]) -> str:
     return "\n".join(found)
 
 
-def label(t: dict, arm: str, passed: bool, seen: str, held: str) -> str:
+FIX_SKIP = ("test", "CHANGELOG", "docs/", ".md", ".snap", "Cargo.lock")
+
+
+def fix_files(t: dict) -> set[str]:
+    """The source files the real fix changed (tests, docs and snapshots left out)."""
+    if t["source"] == "reverted":
+        names = re.findall(r"^--- a/(\S+)", (rt.TASKS / f"{t['id']}.revert.patch").read_text(errors="replace"), re.M)
+    else:
+        names = rt.sh("git", "diff", "--name-only", t["base"], t["fix"], cwd=rt.repo_of(t)).stdout.split()
+    return {n for n in names if not any(x in n for x in FIX_SKIP)}
+
+
+def label(t: dict, arm: str, passed: bool, seen: str, held: str, touched: set[str] | None = None, fix: set[str] | None = None) -> str:
     """seen: what memory showed the last session before any hint (AutoMemory: what its hooks hand a new session; NOTES.md: the file; native: the transcript); held: where the knowledge could have been (AutoMemory's probe, NOTES.md)."""
     if passed:
         return ""
@@ -230,7 +243,7 @@ def label(t: dict, arm: str, passed: bool, seen: str, held: str) -> str:
     if stale and any(s in seen for s in stale) and not any(x in seen for x in m):
         return "stale shown"
     if any(x in seen for x in m):
-        return "shown, not used"
+        return "shown, applied in part" if touched and fix and touched & fix else "shown, not applied"
     if arm == "native" or any(x in held for x in m):
         return "captured, not shown"
     return "not captured"
@@ -278,7 +291,8 @@ def run_task(t: dict, arm: str, run: int, agent: str, cmd: str, resume: str, tim
         seen = (logs / "final.log").read_text(errors="replace") + transcript_text(agent, repo, sid)
         passed, out = rt.score(t, repo)
         first, first_out = passed, out
-        lab = label(t, arm, passed, seen if shown is None else shown, held)
+        touched = set(subprocess.run(["git", "diff", "--name-only", "HEAD~1", "HEAD"], cwd=repo, capture_output=True, text=True).stdout.split())
+        lab = label(t, arm, passed, seen if shown is None else shown, held, touched, fix_files(t))
         given = 0
         while not passed and given < hints and sid and not silent:
             given += 1
@@ -400,7 +414,9 @@ def selftest(_args) -> int:
     check(all(all(m in " ".join(t["sessions"]) for m in t["markers"] + t["stale_markers"]) for t in tasks), "every marker is in its task's sessions")
     check(all(not any(m in t["prompt"] for m in t["markers"]) for t in tasks), "no request gives its markers away")
     t = {"markers": ["lastUserInput"], "stale_markers": ["seconds"]}
-    check(label(t, "automemory", False, "the hook said lastUserInput", "") == "shown, not used", "label: shown, not used")
+    check(label(t, "automemory", False, "the hook said lastUserInput", "") == "shown, not applied", "label: shown, not applied")
+    check(label(t, "automemory", False, "the hook said lastUserInput", "", {"a.rs", "b.rs"}, {"b.rs", "c.rs"}) == "shown, applied in part", "label: shown, applied in part")
+    check(label(t, "automemory", False, "the hook said lastUserInput", "", {"a.rs"}, {"b.rs"}) == "shown, not applied", "label: changed other files only")
     check(label(t, "automemory", False, "nothing", "goal: lastUserInput") == "captured, not shown", "label: captured, not shown")
     check(label(t, "automemory", False, "nothing", "nothing") == "not captured", "label: not captured")
     check(label(t, "automemory", False, "timeouts in seconds", "") == "stale shown", "label: stale shown")
@@ -502,8 +518,8 @@ def mechanics(args) -> int:
         row, calls = go("notes", "never", hints=0)
         check(calls and all("NOTES.md" in c["prompt"] for c in calls), "notes: every session is asked to keep NOTES.md")
         row, calls = go("automemory", "never", hints=0)
-        check(row["label"] in ("shown, not used", "captured, not shown"), "automemory: what session 1 was told is held by AutoMemory (labelled)", str(row))
-        check(row["label"] == "shown, not used", "automemory: and the last session is shown it", str(row))
+        check(row["label"] in ("shown, not applied", "captured, not shown"), "automemory: what session 1 was told is held by AutoMemory (labelled)", str(row))
+        check(row["label"] == "shown, not applied", "automemory: and the last session is shown it", str(row))
     finally:
         for wt in (root / "fix-wt",):
             rt.sh("git", "worktree", "remove", "--force", str(wt), cwd=rt.repo_of(t), check=False)

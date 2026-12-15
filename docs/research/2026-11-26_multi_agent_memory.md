@@ -301,3 +301,5 @@ The label means only that the rule reached the agent and the run failed; it does
 - `unregistered-scope-stale` fails the same hidden test as `unregistered-folder-scope`.
 
 So these are not wording failures and the pack text was not changed. A better label would split "shown, not applied" from "applied in part", which needs the diff read against the rule; not built.
+
+The label is now split (`tests/eval/real_run.py`): "shown, applied in part" when the last session, before any hint, changed a source file the real fix changed, and "shown, not applied" when it changed none of them. It is a file-level proxy, not a reading of the code: for `shellcraft-polish` the real fix spans many files, so "applied in part" is a loose test there. Past runs keep the old label in `real_tasks.csv`; read against their diffs the three held-out misses would be "applied in part" (each changed files the fix changed).
