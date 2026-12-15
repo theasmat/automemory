@@ -292,3 +292,12 @@ One run each, and the fixes were made while looking at these two tasks, so this 
 Every failed run passed once given hints (AutoMemory after one hint each). With 8 tasks and one run each the arms are not separated: no interval excludes a tie. Together with the dev split (24 tasks in all): off 46%, notes 88%, automemory 67% at once; AutoMemory +28% over off (+12 to +46), notes +42% (+17 to +62).
 
 What failed: all three AutoMemory misses (`shellcraft-polish`, `unregistered-folder-scope`, `unregistered-scope-stale`) had the rule shown by the hook and not followed, so capture is no longer the main gap; how a carried rule is worded and placed is. The long-task fix held on `shellcraft-polish` only in the sense that the plan reached the agent (shown); the agent still did not act on it.
+
+### Correction (15 Dec 2026): "shown, not used" over-states what happened
+
+The label means only that the rule reached the agent and the run failed; it does not show the agent ignored it. Reading the held-out misses:
+- `unregistered-folder-scope`: the agent did apply the rule. It gave an unregistered folder its own scope in the MCP tools, the hook and the identity code (9 files). The hidden test failed on the one route it left out: the prompt hook still carried the project's notes. A coverage miss, fixed by the first hint.
+- `shellcraft-polish`: the agent made both fixes (the init script's PATH line no longer depends on the applying shell's PATH; the zsh word check no longer reaches arithmetic) and still failed a hidden test. Which assertion was not read from the logs.
+- `unregistered-scope-stale` fails the same hidden test as `unregistered-folder-scope`.
+
+So these are not wording failures and the pack text was not changed. A better label would split "shown, not applied" from "applied in part", which needs the diff read against the rule; not built.
