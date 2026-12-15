@@ -45,6 +45,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import time
 from pathlib import Path
 
@@ -352,21 +353,26 @@ def run(args) -> int:
     keep = Path(args.keep_logs) if args.keep_logs else None
     # A long run that was stopped carries on where it stopped: a (task, arm, run) with a valid row is not run again.
     done = set() if new else {(r["task"], r["arm"], int(r["run"])) for r in csv.DictReader(open(out)) if not r["reason"].startswith("invalid")}
+    work = [(t, arm, r) for r in range(1, args.runs + 1) for t in tasks for arm in (arms if r % 2 else list(reversed(arms)))
+            if (t["id"], arm, r) not in done]
+    root = Path(args.root) if args.root else None
+    if root and args.jobs > 1:
+        sys.exit("--root is one fixed folder; it cannot be used with --jobs")
     with open(out, "a", newline="") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS)
         if new:
             w.writeheader()
-        for r in range(1, args.runs + 1):
-            for t in tasks:
-                for arm in (arms if r % 2 else list(reversed(arms))):
-                    if (t["id"], arm, r) in done:
-                        continue
-                    row = run_task(t, arm, r, args.agent, cmd, resume, args.timeout, args.hints, keep, Path(args.root) if args.root else None)
-                    w.writerow(row)
-                    f.flush()
-                    verdict = "INVALID" if row["reason"].startswith("invalid") else ("PASS" if row["passed"] else "FAIL")
-                    print(f"{t['id']:<28} {arm:<11} run {r}: {verdict} hints={row['hints']} {row['label'] or ''} {row['reason'][:60]} "
-                          f"tokens={row['tokens']} {row['seconds']}s mcp={row['mcp_calls']}", flush=True)
+        with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            futures = {pool.submit(run_task, t, arm, r, args.agent, cmd, resume, args.timeout, args.hints, keep, root): (t, arm, r)
+                       for t, arm, r in work}
+            for fut in as_completed(futures):
+                t, arm, r = futures[fut]
+                row = fut.result()
+                w.writerow(row)
+                f.flush()
+                verdict = "INVALID" if row["reason"].startswith("invalid") else ("PASS" if row["passed"] else "FAIL")
+                print(f"{t['id']:<28} {arm:<11} run {r}: {verdict} hints={row['hints']} {row['label'] or ''} {row['reason'][:60]} "
+                      f"tokens={row['tokens']} {row['seconds']}s mcp={row['mcp_calls']}", flush=True)
     return 0
 
 
@@ -548,6 +554,7 @@ def main() -> int:
     r.add_argument("--split", default="dev")
     r.add_argument("--hints", type=int, default=3)
     r.add_argument("--timeout", type=int, default=1800)
+    r.add_argument("--jobs", type=int, default=1, help="runs at once (they share your sign-in and its rate limits; seconds per run get noisier)")
     r.add_argument("--root", default="", help="run every task in this fixed folder (Codex trusts projects by path)")
     r.add_argument("--out", default=str(RESULTS))
     r.add_argument("--keep-logs", default="")

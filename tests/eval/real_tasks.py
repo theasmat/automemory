@@ -27,6 +27,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -93,15 +94,19 @@ def prepare(t, dest, at="base"):
     return d
 
 
+BUILD_LOCK = threading.Lock()  # runs in parallel (real_run --jobs) share TARGET: build and copy the binary out under one hold
+
+
 def build(d):
     env = {**os.environ, "CARGO_TARGET_DIR": str(TARGET)}
-    r = sh("cargo", "build", "-q", "-p", "automemory", cwd=d, check=False, env=env)
-    if r.returncode != 0:
-        return None, (r.stderr or r.stdout)[-1500:]
-    exe = TARGET / "debug" / "automemory"
-    # Builds of different commits share the target folder; keep this one's binary apart.
-    keep = Path(tempfile.mkdtemp(prefix="am-real-bin-")) / "automemory"
-    shutil.copy2(exe, keep)
+    with BUILD_LOCK:
+        r = sh("cargo", "build", "-q", "-p", "automemory", cwd=d, check=False, env=env)
+        if r.returncode != 0:
+            return None, (r.stderr or r.stdout)[-1500:]
+        exe = TARGET / "debug" / "automemory"
+        # Builds of different commits share the target folder; keep this one's binary apart.
+        keep = Path(tempfile.mkdtemp(prefix="am-real-bin-")) / "automemory"
+        shutil.copy2(exe, keep)
     return keep, ""
 
 
