@@ -170,7 +170,7 @@ left out, since no HOME keeps an agent's build of it off your keychain. Codex re
 
 A failed run gets a label from what its last session saw before any hint (each task's `markers` are distinctive words from what the
 earlier session was told): `not captured` (AutoMemory did not hold it: not in what a new session is shown, nor found by search; the notes
-file did not have it), `captured, not shown`, `shown, not used`, `stale shown` (the older rule a newer session reversed), `no memory` (off).
+file did not have it), `captured, not shown`, `shown, applied in part` (the last session changed a file the real fix changed and still failed), `shown, not applied`, `stale shown` (the older rule a newer session reversed), `no memory` (off).
 Codex keeps no record of what a hook added, so for Codex `shown` is only seen when the agent repeats it.
 
 Claude Code on another provider's model: run a local Anthropic-compatible gateway (for example claude-code-router's gateway with a
