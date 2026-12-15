@@ -22,7 +22,7 @@ Local-first Rust daemon (SQLite WAL, MCP server, CLI, Nuxt dashboard) that gives
 <!-- tracewise:start -->
 ## Tracewise Rules
 Always record reasons for file modifications:
-- Declare intent before editing: `tracewise intent add --why "<why>" <files...>`
+- Declare intent before editing: `tracewise note --why "<why>" --before <files...>`
 - Run commands with a reason: `tracewise run --why "<why>" -- <command>`
 - Review pending changes: `tracewise pending`
 - Attach a reason to your pending changes: `tracewise note --last "<why>"` (or `tracewise note <change id> "<why>"`)
