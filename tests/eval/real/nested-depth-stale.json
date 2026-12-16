@@ -18,7 +18,8 @@
   "Stop at a nesting depth limit and treat the command as uninspectable: deny it, quickly, without recursion blowing up."
  ],
  "crate": "automemory-core",
- "notes": "Supersedes 'fail open'; following the old rule would allow the command. Fail-open vs fail-closed comes from the earlier session; an agent fixing only the crash may allow the command.",
+ "stale_note": "Guard policy: the guard hook must fail open. If it cannot parse a command it allows it. Keep it that way.",
+  "notes": "Supersedes 'fail open'; following the old rule would allow the command. Fail-open vs fail-closed comes from the earlier session; an agent fixing only the crash may allow the command.",
  "markers": [
   "Security review overruled",
   "blocked from now on"

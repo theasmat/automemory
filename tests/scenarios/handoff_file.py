@@ -49,6 +49,10 @@ def main():
         text = local.read_text()
         rep.check("CANARY" not in text and "KIWI-91" in text, "nothing an agent wrote as a rule goes into the instruction file", text[:700])
 
+        sb.hook("claude", "prompt", {"session_id": "cut1", "prompt": "Keep in mind for later: an unknown discount code raises ValueError, never None (marker PLUM-7)."})
+        seen = sb.hook("claude", "session-start", {"session_id": "after-cut", "source": "startup"})[1] + sb.hook("claude", "prompt", {"session_id": "after-cut", "prompt": "go on"})[1]
+        rep.check("PLUM-7" in seen and "no files changed" not in seen.split("PLUM-7")[0][-200:], "a session that was killed before any Stop still hands on what it was asked", seen[:600])
+
         sb.mcp("continuity.brief", action="add", session_id="s2", agent="claude-code", items=[{"kind": "status", "text": "Problem 1 is done"}])
         r = edit(sb, "s2", "continue with the next problem, with a test please")
         rep.check('"block"' not in r[1], "a session that wrote its status is not asked", r[1][:200])

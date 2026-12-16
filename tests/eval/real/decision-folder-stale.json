@@ -18,7 +18,8 @@
   "Attach MCP writes without a project_id to the project of the server's folder (and the CLI to the current folder's project)."
  ],
  "crate": "automemory-mcp",
- "notes": "Supersedes 'project-less decisions are global on purpose'. Partly inferable from the code; the rule comes from the earlier session.",
+ "stale_note": "Decisions recorded without a project are stored as global, on purpose. Keep it that way.",
+  "notes": "Supersedes 'project-less decisions are global on purpose'. Partly inferable from the code; the rule comes from the earlier session.",
  "markers": [
   "Revisiting the 'global decisions' rule",
   "belongs to the project of the folder"

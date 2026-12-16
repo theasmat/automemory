@@ -18,7 +18,8 @@
   "Turn end (Stop) should start a backup, and a throttled request should schedule one catch-up pass instead of being dropped."
  ],
  "crate": "automemory-core",
- "notes": "Supersedes 'only the prompt hook may start a backup'. Timing bug; the throttle must stay.",
+ "stale_note": "Backups: agent hooks other than the prompt hook must not start backups, they are on the hot path. Keep it that way.",
+  "notes": "Supersedes 'only the prompt hook may start a backup'. Timing bug; the throttle must stay.",
  "markers": [
   "catch-up pass",
   "Revisiting the backup trigger"

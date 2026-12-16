@@ -190,7 +190,7 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
         spawn_background_sync(&db);
         if agy_style(agent) {
             if let Some(t) = prompt_text(&raw_payload) {
-                automemory_core::baton::remember_prompt(&db, &session_id, t, &home_dir());
+                keep_prompt(&db, &session_id, t);
             }
             let mut parts = db.drain_notes(&session_id);
             if global_cfg.coordination.since_digest {
@@ -248,7 +248,7 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
         spawn_background_sync(&db);
         // The session's goal for whoever continues it: its first prompt, and its latest one (scrubbed, local until a hand-off).
         if let Some(t) = prompt_text(&raw_payload) {
-            automemory_core::baton::remember_prompt(&db, &session_id, t, &home_dir());
+            keep_prompt(&db, &session_id, t);
         }
         let mut parts: Vec<String> = [
             resume_once(&db, effective_project_id, &session_id, &dir_of(&project_ref.root_path)),
@@ -939,6 +939,21 @@ fn run_post_tool_distillation(db: &Database, session_id: &str) {
     let segmenter = automemory_core::extraction::ImplicitTaskSegmenter::new(db);
     let distiller = TrajectoryDistiller::new(db);
     let _ = segmenter.process_and_distill_session_with(&distiller, session_id);
+}
+
+/// Keeps what the user asked, and makes it readable by the next session at once: a session that is killed, crashes or hits a usage
+/// limit never reaches Stop. Stop writes over the same row.
+fn keep_prompt(db: &Database, session_id: &str, text: &str) {
+    automemory_core::baton::remember_prompt(db, session_id, text, &home_dir());
+    let Some(asked) = automemory_core::resume::asked_edited_text(db, session_id) else { return };
+    let engine = automemory_core::extraction::TimeSpanDigestEngine::new(db);
+    let Ok(digest) = engine.generate_session_digest(session_id) else { return };
+    if let Ok(mut mem) = engine.synthesize_milestone_memory(&digest, Some("Session checkpoint")) {
+        mem.summary = format!("Session checkpoint {}", session_id.chars().take(8).collect::<String>());
+        mem.content = asked;
+        mem.metadata = json!({ "session": session_id, "device": automemory_core::resume::device_label(db) });
+        let _ = db.save_memory(&mem);
+    }
 }
 
 /// Leaves a progress memory when a session that edited files stops, so the next

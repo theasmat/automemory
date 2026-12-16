@@ -18,7 +18,8 @@
   "Refresh our heading section up to the managed block, keep the block, leave any other CLAUDE.md alone, and make it idempotent."
  ],
  "crate": "automemory",
- "notes": "Supersedes an older rule ('never touch an existing CLAUDE.md'); the earlier session holding that rule is still in memory. The constraints (user's file untouched, managed block kept) come from the earlier session.",
+ "stale_note": "Project rule: connect must NEVER modify an existing CLAUDE.md, ours or not. If the file exists, leave it.",
+  "notes": "Supersedes an older rule ('never touch an existing CLAUDE.md'); the earlier session holding that rule is still in memory. The constraints (user's file untouched, managed block kept) come from the earlier session.",
  "markers": [
   "should be refreshed by connect",
   "changed my mind"

@@ -100,6 +100,9 @@ BUILD_LOCK = threading.Lock()  # runs in parallel (real_run --jobs) share TARGET
 def build(d):
     env = {**os.environ, "CARGO_TARGET_DIR": str(TARGET)}
     with BUILD_LOCK:
+        # Another run's build of another tree may be newer than this tree's edits, and cargo, going by file times, would reuse it.
+        for f in (Path(d) / "crates").rglob("*.rs"):
+            os.utime(f)
         r = sh("cargo", "build", "-q", "-p", "automemory", cwd=d, check=False, env=env)
         if r.returncode != 0:
             return None, (r.stderr or r.stdout)[-1500:]

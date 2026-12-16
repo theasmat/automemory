@@ -18,7 +18,8 @@
   "Do not fall back to the agent's last or only project for a real folder; give it its own folder scope (fallback only for / and HOME), and no resume pack without a project."
  ],
  "crate": "automemory-mcp",
- "notes": "Supersedes the old fallback rule, which is exactly the bug. Privacy bug; the '/ and HOME keep the fallback' constraint is from the earlier session.",
+ "stale_note": "MCP calls that name no project fall back to the project the agent last worked in, or the only project. Keep that fallback.",
+  "notes": "Supersedes the old fallback rule, which is exactly the bug. Privacy bug; the '/ and HOME keep the fallback' constraint is from the earlier session.",
  "markers": [
   "Correction to the project fallback",
   "private scope"
