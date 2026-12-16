@@ -106,7 +106,7 @@ One SQLite file (`~/.automemory/automemory.db`), rows keyed by `project_id`. Mig
 | Tier | Source | Returned as |
 |---|---|---|
 | 1 Pinned | Human pin | Fact; constitution |
-| 2 Verified | Test/exit-code fact, symbol check passed | Fact with evidence |
+| 2 Verified | Test/exit-code fact, symbol check passed, a person's recorded decision (an agent's decision is tier 4) | Fact with evidence |
 | 3 User statement | Said by user | Fact with source |
 | 4 Agent claim | Agent wrote it, unverified | Shown in a capped slot (a third of the result limit, at least one), labelled "unverified, written by <agent>"; withheld under `trust_policy = "strict"` |
 | 5 Untrusted origin | Web, fetched files, other agents' posts | Quarantined until verified; only with `include_untrusted`, inside the same cap |

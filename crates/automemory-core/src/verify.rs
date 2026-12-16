@@ -1,4 +1,4 @@
-use crate::models::{Memory, MemoryStatus, MemoryType};
+use crate::models::{Memory, MemoryStatus, MemoryType, TrustTier};
 use crate::retrieval::{MemoryDecayConfig, MemoryDecayScorer};
 
 /// Verification status returned on recall (PRD §8 Verify).
@@ -55,10 +55,16 @@ impl Verifier for DecayVerifier {
         if memory.status == MemoryStatus::Changed {
             return VerifyStatus::Changed;
         }
+        // An unchecked agent claim is never "verified", however new or whatever its kind; it can still go stale.
+        let unstale = if memory.trust_tier() == TrustTier::AgentClaim && !memory.is_person_authored() {
+            VerifyStatus::Unverifiable
+        } else {
+            VerifyStatus::Verified
+        };
         // Age alone does not make a decision or a person's own note stale; only a commit that changed its code does (status Changed).
         let half_life = match memory.memory_type {
             _ if memory.is_person_authored() => return VerifyStatus::Verified,
-            MemoryType::Decision | MemoryType::Preference => return VerifyStatus::Verified,
+            MemoryType::Decision | MemoryType::Preference => return unstale,
             MemoryType::Lesson | MemoryType::Warning | MemoryType::Pattern | MemoryType::Skill => LONG_HALF_LIFE_DAYS,
             MemoryType::Fact | MemoryType::Observation => FACT_HALF_LIFE_DAYS,
         };
@@ -73,7 +79,7 @@ impl Verifier for DecayVerifier {
         if eval.is_stale {
             VerifyStatus::Stale
         } else {
-            VerifyStatus::Verified
+            unstale
         }
     }
 }
@@ -111,10 +117,10 @@ mod tests {
     #[test]
     fn fresh_memory_verifies() {
         let v = DecayVerifier;
-        assert_eq!(
-            v.verify(&mem(MemoryStatus::Active, Utc::now())),
-            VerifyStatus::Verified
-        );
+        let mut checked = mem(MemoryStatus::Active, Utc::now());
+        assert_eq!(v.verify(&checked), VerifyStatus::Unverifiable, "nothing checked an agent's claim");
+        checked.set_trust_tier(TrustTier::Verified);
+        assert_eq!(v.verify(&checked), VerifyStatus::Verified);
     }
 
     #[test]
