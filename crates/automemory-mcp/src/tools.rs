@@ -522,14 +522,15 @@ impl ToolRegistry {
             },
             ToolDefinition {
                 name: "memory.update".to_string(),
-                description: "Update an active memory record, creating a new version with reason".to_string(),
+                description: "Update an active memory record, creating a new version with reason. Pass base_version (the newest version_num memory.get showed) so a change someone made since is not overwritten".to_string(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
                         "id": { "type": "string" },
                         "content": { "type": "string" },
                         "summary": { "type": "string" },
-                        "reason": { "type": "string" }
+                        "reason": { "type": "string" },
+                        "base_version": { "type": "integer", "description": "The newest version_num you read; the update is refused if the record moved on" }
                     },
                     "required": ["id", "content", "summary"]
                 }),
@@ -1678,10 +1679,15 @@ impl ToolRegistry {
                         }
                         mem.updated_at = Utc::now();
                         let reason = arguments.get("reason").and_then(|v| v.as_str());
-                        match self.db.update_memory(&mem, reason, &[]) {
-                            Ok(_) => {
-                                ToolCallResult::json(&json!({ "updated": true, "id": mem.id }))
-                            }
+                        let written = match arguments.get("base_version").and_then(|v| v.as_i64()) {
+                            Some(read) => self.db.update_memory_from(&mem, read, reason),
+                            None => self.db.update_memory(&mem, reason, &[]).map(Ok),
+                        };
+                        match written {
+                            Ok(Ok(())) => ToolCallResult::json(&json!({ "updated": true, "id": mem.id })),
+                            Ok(Err(current)) => ToolCallResult::error(format!(
+                                "Not updated: this note is at version {current}, not the one you read. Read it again with memory.get, merge, and retry"
+                            )),
                             Err(e) => ToolCallResult::error(format!("Update failed: {}", e)),
                         }
                     }

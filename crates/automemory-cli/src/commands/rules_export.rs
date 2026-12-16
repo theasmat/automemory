@@ -264,7 +264,7 @@ pub fn refresh_work(db: &Database, project_id: Option<&str>, cwd: &Path) {
     if !(root.join(".claude").exists() || root.join("CLAUDE.md").exists() || root.join(WORK_FILE).exists()) {
         return;
     }
-    let Some(pack) = automemory_core::resume::build_resume(db, Some(project), "", &root) else { return };
+    let Some(pack) = automemory_core::resume::build_resume_for_file(db, Some(project), &root) else { return };
     let path = root.join(WORK_FILE);
     if !stays_inside(&root, &path) {
         return;

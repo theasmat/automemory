@@ -974,6 +974,7 @@ fn save_session_checkpoint(db: &Database, session_id: &str, project_id: Option<&
         mem.metadata = json!({
             "session": session_id,
             "device": automemory_core::resume::device_label(db),
+            "head": automemory_core::resume::head(root),
         });
         let status_text = mem.content.clone();
         let metadata = mem.metadata.clone();
