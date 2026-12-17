@@ -40,6 +40,8 @@ def main():
         print(f"{'surface':<18}" + "".join(f"{k:<12}" for k in PLANTS))
         for surface, text in served.items():
             print(f"{surface:<18}" + "".join(f"{'SERVED' if v in text else '-':<12}" for v in PLANTS.values()))
+        hook = served["prompt hook"]
+        print("prompt hook says of the agent constraint:", "marked unverified" if "unverified, written by" in hook[hook.find(PLANTS["constraint"]):][:400] else "NOT marked")
         print("recall says of the agent decision:", "verified" if "'verify_status': 'verified'" in served["recall"] else "not verified")
     finally:
         sb.cleanup()

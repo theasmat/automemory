@@ -24,7 +24,8 @@ pub fn label(db: &Database, i: &BriefItem) -> String {
         (Origin::Human, _) => "you".to_string(),
         (Origin::Transcript, ItemState::Draft) => format!("draft from {} chat, unconfirmed", i.author),
         (Origin::Transcript, _) => format!("{} chat, confirmed", i.author),
-        (Origin::Agent, _) => i.author.clone(),
+        (Origin::Agent, _) if crate::db::queries::decisions::is_person_author(&i.author) => i.author.clone(),
+        (Origin::Agent, _) => format!("unverified, written by {}", i.author),
     };
     let parts: Vec<String> = [Some(core), who, Some(ago(i.updated_at))].into_iter().flatten().collect();
     format!("({})", parts.join(", "))
@@ -92,7 +93,7 @@ mod tests {
         let text = render_core(&db, Some("p"), 3000).unwrap();
         let (g, n, r) = (text.find("Goal:").unwrap(), text.find("Next steps:").unwrap(), text.find("Ruled out").unwrap());
         assert!(g < n && n < r, "goal, then next, then ruled out:\n{text}");
-        assert!(text.contains("Server-side sessions because the load balancer has no sticky routing (antigravity,"), "{text}");
+        assert!(text.contains("Server-side sessions because the load balancer has no sticky routing (unverified, written by antigravity,"), "{text}");
         assert!(text.contains("Ship the cart (you,") && text.contains("draft from antigravity chat, unconfirmed"), "{text}");
     }
 

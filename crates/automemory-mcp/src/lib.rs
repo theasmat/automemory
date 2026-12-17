@@ -284,6 +284,28 @@ mod tests {
     }
 
     #[test]
+    fn recall_says_when_a_cited_file_is_gone() {
+        use crate::tools::recall_via;
+        use automemory_core::ports::{BuiltinTrustPolicy, FtsRetriever, MemoryStore};
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        let server = McpServer::new(db.clone());
+        let save = |files: serde_json::Value| {
+            let req = JsonRpcRequest {
+                jsonrpc: "2.0".to_string(),
+                id: Some(json!(1)),
+                method: "tools/call".to_string(),
+                params: Some(json!({ "name": "memory.save", "arguments": { "content": "the zebra parser lives in a file", "summary": "zebra parser", "files_modified": files } })),
+            };
+            assert!(server.handle_request(req).unwrap().result.is_some());
+        };
+        save(json!(["no/such/zebra.rs"]));
+        let store: &dyn MemoryStore = &*db;
+        let retriever = FtsRetriever::new(store);
+        let text = recall_via(&retriever, &automemory_core::verify::DecayVerifier, &BuiltinTrustPolicy, "zebra parser", None, 5, true).content[0].text.clone();
+        assert!(text.contains("\"code_check\": \"missing\"") && text.contains("no/such/zebra.rs no longer exists"), "{text}");
+    }
+
+    #[test]
     fn a_handoff_is_written_with_the_brief_and_read_back_with_resume() {
         let db = Arc::new(Database::open_in_memory().unwrap());
         let server = McpServer::with_identity(db, Some("claude".into()));

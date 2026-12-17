@@ -157,10 +157,13 @@ pub(crate) fn recall_via(
                     } else {
                         verifier.verify(&m).to_string()
                     };
+                    let code = std::env::current_dir().ok().and_then(|d| automemory_core::verify::cited_code(&m, &d));
                     json!({
                         "id": m.id,
                         "type": m.memory_type.to_string(),
                         "trust_tier": tier.as_u8(),
+                        "code_check": code.as_ref().map(|c| c.0),
+                        "code_check_detail": code.map(|c| c.1),
                         "status": m.status.to_string(),
                         "verify_status": verify_status,
                         "summary": m.summary,

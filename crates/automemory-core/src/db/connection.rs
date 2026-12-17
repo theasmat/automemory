@@ -89,7 +89,7 @@ fn schema_version(conn: &Connection) -> i32 {
 }
 
 /// Newest schema version; bump with each new `if version < N` step below.
-const LATEST_SCHEMA_VERSION: i32 = 23;
+const LATEST_SCHEMA_VERSION: i32 = 24;
 
 /// Runs pending migrations atomically. Hooks are separate processes that may all
 /// open the database on first use after an upgrade, so the work happens under
@@ -591,6 +591,20 @@ fn apply_migrations(conn: &Connection) -> rusqlite::Result<()> {
         }
         step(conn, "PRAGMA user_version = 23", [])?;
     }
+    if version < 24 {
+        // A decision an agent recorded was saved as a verified fact (tier 2). Nothing had checked it: it is the agent's claim (tier 4).
+        // Only rows that name their agent and are not a person's; a person's decision keeps its tier.
+        step(
+            conn,
+            "UPDATE memories SET confidence = MIN(confidence, 0.7),
+                    metadata = json_set(metadata, '$.trust_tier', 4, '$.saved_by', json_extract(metadata, '$.agent'))
+             WHERE memory_type = 'decision' AND json_extract(metadata, '$.decision_id') IS NOT NULL
+               AND json_extract(metadata, '$.trust_tier') = 2
+               AND json_extract(metadata, '$.agent') IS NOT NULL AND json_extract(metadata, '$.agent') NOT IN ('human', 'room')",
+            [],
+        )?;
+        step(conn, "PRAGMA user_version = 24", [])?;
+    }
     Ok(())
 }
 
@@ -642,6 +656,31 @@ mod tests {
         // what stays: the hook replay guard and session notes
         db.push_note("s1", "hello");
         assert_eq!(db.drain_notes("s1"), vec!["hello".to_string()]);
+    }
+
+    #[test]
+    fn upgrading_turns_an_agents_old_verified_decision_into_a_claim_and_leaves_a_persons() {
+        let db = Database::open_in_memory().unwrap();
+        let c = db.conn();
+        let row = |id: &str, agent: &str| {
+            c.execute(
+                "INSERT INTO memories (id, scope, memory_type, content, summary, confidence, importance, freshness, status, source_kind, created_at, updated_at, tags, entities, metadata)
+                 VALUES (?1, 'global', 'decision', 'c', 's', 0.98, 0.9, 1.0, 'active', 'agent', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', '[]', '[]', ?2)",
+                rusqlite::params![id, format!(r#"{{"decision_id":"d-{id}","trust_tier":2,"agent":"{agent}"}}"#)],
+            )
+            .unwrap();
+        };
+        row("by-agent", "codex");
+        row("by-person", "human");
+        c.execute_batch("PRAGMA user_version = 23").unwrap();
+        run_migrations(&c).unwrap();
+        let get = |id: &str| -> (String, f64) {
+            c.query_row("SELECT metadata, confidence FROM memories WHERE id = ?1", [id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
+        };
+        let (m, conf) = get("by-agent");
+        assert!(m.contains(r#""trust_tier":4"#) && m.contains(r#""saved_by":"codex""#) && conf <= 0.7, "{m} {conf}");
+        let (m, conf) = get("by-person");
+        assert!(m.contains(r#""trust_tier":2"#) && conf > 0.9, "{m} {conf}");
     }
 
     #[test]

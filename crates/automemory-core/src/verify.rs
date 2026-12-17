@@ -31,6 +31,35 @@ pub trait Verifier {
     fn verify(&self, memory: &Memory) -> VerifyStatus;
 }
 
+/// What the code says about the files a note cites, read now: `("missing" | "changed" | "unchanged", detail)`. `None` when the note cites
+/// no file or git cannot answer. "unchanged" means only that those files are as they were when the note was written; it does not make the
+/// note right, so it is never reported as "verified". Checks at most five files, and runs git, so it belongs on recall, not on every hook.
+pub fn cited_code(memory: &Memory, root: &std::path::Path) -> Option<(&'static str, String)> {
+    let cited: Vec<&str> = ["files_modified", "files"]
+        .iter()
+        .find_map(|k| memory.metadata.get(*k).and_then(|v| v.as_array()))
+        .map(|a| a.iter().filter_map(|v| v.as_str()).take(5).collect())
+        .unwrap_or_default();
+    if cited.is_empty() || crate::resume::git(root, &["rev-parse", "--git-dir"]).is_none() {
+        return None;
+    }
+    let since = memory.updated_at.timestamp();
+    for f in &cited {
+        let rel = std::path::Path::new(f).strip_prefix(root).unwrap_or(std::path::Path::new(f)).to_string_lossy().to_string();
+        if !root.join(&rel).exists() {
+            return Some(("missing", format!("{rel} no longer exists")));
+        }
+        let last = crate::resume::git(root, &["log", "-1", "--format=%ct", "--", &rel]).and_then(|t| t.parse::<i64>().ok());
+        if last.is_some_and(|t| t > since) {
+            return Some(("changed", format!("{rel} was committed to after this note was written")));
+        }
+        if crate::resume::git(root, &["status", "--porcelain", "--", &rel]).is_some_and(|s| !s.is_empty()) {
+            return Some(("changed", format!("{rel} has uncommitted changes")));
+        }
+    }
+    Some(("unchanged", format!("{} cited file(s) as they were when the note was written", cited.len())))
+}
+
 /// First-guess half-lives by kind, replacing one 14-day half-life for everything (a 0.72 note went `stale` after about a month
 /// whatever it said). To be confirmed on real notes: the research found decay as a score multiplier hurt, and staleness should come from
 /// verification against the code first, age second.
@@ -170,5 +199,30 @@ mod tests {
         let lesson = days_until_stale(MemoryType::Lesson).unwrap();
         assert!((60..=80).contains(&fact), "fact {fact}");
         assert!((190..=230).contains(&lesson), "lesson {lesson}");
+    }
+
+    #[test]
+    fn cited_files_are_checked_against_the_checkout() {
+        let dir = std::env::temp_dir().join(format!("am-cited-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let git = |a: &[&str]| assert!(std::process::Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@l"]).args(a).current_dir(&dir).output().unwrap().status.success());
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(dir.join("a.rs"), "one").unwrap();
+        git(&["add", "-A"]);
+        git(&["commit", "-qm", "i"]);
+        let mut m = mem(MemoryStatus::Active, Utc::now() + Duration::minutes(5)); // written after the commit
+        m.metadata = serde_json::json!({ "files": ["a.rs"] });
+        assert_eq!(cited_code(&m, &dir).unwrap().0, "unchanged");
+        std::fs::write(dir.join("a.rs"), "two").unwrap();
+        assert_eq!(cited_code(&m, &dir).unwrap(), ("changed", "a.rs has uncommitted changes".to_string()));
+        git(&["commit", "-qam", "again"]);
+        m.updated_at = Utc::now() - Duration::minutes(5); // the file was committed after this note
+        assert_eq!(cited_code(&m, &dir).unwrap().0, "changed");
+        std::fs::remove_file(dir.join("a.rs")).unwrap();
+        assert_eq!(cited_code(&m, &dir).unwrap().0, "missing");
+        m.metadata = serde_json::json!({});
+        assert!(cited_code(&m, &dir).is_none(), "a note that cites nothing has nothing to check");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
