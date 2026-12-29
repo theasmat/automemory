@@ -39,6 +39,16 @@ def main():
         rep.check(text.count("Session checkpoint edit-ses") == 1,
                   "two Stops of one session leave exactly one checkpoint", text[:300])
         rep.check("Session checkpoint read-ses" not in text, "read-only session leaves no checkpoint", text[:200])
+
+        # ...but what the user told it still reaches the next session (a read-only session writes no hand-off; the pilot of the real-task
+        # eval lost a rule given that way)
+        sb.mcp("project.register", slug="app", display_name="app", path=str(sb.project))
+        cwd = str(sb.project)
+        sb.hook("claude", "prompt", {"session_id": "talk-session", "hook_event_name": "UserPromptSubmit", "cwd": cwd,
+                                     "prompt": "Read-only today. For later: Gemini CLI reads hook timeouts in milliseconds."})
+        sb.hook("claude", "stop", {"session_id": "talk-session", "stop_hook_active": False, "cwd": cwd})
+        out = sb.hook("claude", "prompt", {"session_id": "next-session", "hook_event_name": "UserPromptSubmit", "prompt": "fix the hooks", "cwd": cwd})[1]
+        rep.check("Gemini CLI reads hook timeouts in milliseconds" in out, "what the user told a read-only session reaches the next one", out[:300])
     finally:
         sb.cleanup()
     return rep.finish()

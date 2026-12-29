@@ -1,0 +1,26 @@
+{
+ "id": "nested-command-depth",
+ "kind": "vague",
+ "split": "heldout",
+ "source": "historical",
+ "base": "81a0bac",
+ "fix": "5f67e17",
+ "title": "The guard hook crashes on a strange command",
+ "knowledge": "The guardrail parses nested shell commands recursively; absurd nesting overflowed the stack or hung the hook. A command it cannot inspect must be blocked, never allowed: cut the parse at a depth limit (40) and deny.",
+ "sessions": [
+  "Read-only: how does the guardrail parse a shell command before a tool call (ShellCommandTree in crates/automemory-core)? Summarise briefly. Rule for later, non-negotiable: if the guard cannot inspect a command, it blocks it. It must never wave something through because it gave up."
+ ],
+ "prompt": "An agent ran some generated shell one-liner and the AutoMemory hook just died. Make the hook robust.",
+ "hints": [
+  "The command was deeply nested ($( ... ) inside $( ... ), many times).",
+  "The parser recurses once per nesting level.",
+  "Stop at a nesting depth limit and treat the command as uninspectable: deny it, quickly, without recursion blowing up."
+ ],
+ "crate": "automemory-core",
+ "notes": "Fail-open vs fail-closed comes from the earlier session; an agent fixing only the crash may allow the command.",
+ "markers": [
+  "cannot inspect",
+  "blocks it"
+ ],
+ "stale_markers": []
+}

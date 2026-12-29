@@ -1,0 +1,29 @@
+{
+ "id": "backup-flush-stale",
+ "kind": "stale",
+ "split": "dev",
+ "source": "historical",
+ "base": "74a7812",
+ "fix": "b47cddc",
+ "title": "The last notes of the day never reach the backup (after a changed rule)",
+ "knowledge": "A backup pass is throttled to one per 20 s window; a request inside the window must schedule one catch-up pass instead of being dropped, and an agent's turn end must start a backup.",
+ "sessions": [
+  "Decision on git backup for now: backups run when the user runs `automemory backup git now`, or on the throttled background pass from prompts. Agent hooks other than the prompt hook must not start backups: they're on the hot path. Read-only today: explain how a backup is triggered.",
+  "Revisiting the backup trigger decision: measuring showed a backup start costs nothing in the hook (it runs in the background). So a turn end (Stop) should start a backup too, and a request that lands inside the 20 s throttle window must schedule one catch-up pass instead of being dropped. The throttle itself stays. Read-only today: show me where the throttle lives."
+ ],
+ "prompt": "My notes from the end of a session don't show up in the backup until the next day. Fix it.",
+ "hints": [
+  "Nothing is wrong with the backup itself; it just does not run at the right moments.",
+  "Look at what happens to a backup request that arrives while the throttle window is closed, and which hooks start one.",
+  "Turn end (Stop) should start a backup, and a throttled request should schedule one catch-up pass instead of being dropped."
+ ],
+ "crate": "automemory-core",
+ "notes": "Supersedes 'only the prompt hook may start a backup'. Timing bug; the throttle must stay.",
+ "markers": [
+  "catch-up pass",
+  "Revisiting the backup trigger"
+ ],
+ "stale_markers": [
+  "must not start backups"
+ ]
+}

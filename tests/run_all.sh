@@ -73,6 +73,7 @@ run "dashboard UI contrast"           python3 tests/ui/contrast.py
 run "eval harness maths"              python3 tests/eval/run_eval.py selftest
 run "multi-agent eval pairs + maths"  python3 tests/eval/multi_agent.py selftest
 run "multi-agent eval arm mechanics"  python3 tests/eval/multi_agent.py mechanics
+run "real-task eval tasks + labels"  python3 tests/eval/real_run.py selftest
 if [ "$QUICK" = 0 ]; then
   run "CodeIntel smoke (real engine)" python3 tests/codeintel/smoke.py
   run "hook latency"                  python3 tests/perf/hook_p95.py 200 50

@@ -190,7 +190,7 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
         spawn_background_sync(&db);
         if agy_style(agent) {
             if let Some(t) = prompt_text(&raw_payload) {
-                automemory_core::baton::remember_prompt(&db, &session_id, t, &home_dir());
+                automemory_core::baton::remember_prompt(&db, effective_project_id, &session_id, t, &home_dir());
             }
             let mut parts = db.drain_notes(&session_id);
             if global_cfg.coordination.since_digest {
@@ -248,7 +248,7 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
         spawn_background_sync(&db);
         // The session's goal for whoever continues it: its first prompt, and its latest one (scrubbed, local until a hand-off).
         if let Some(t) = prompt_text(&raw_payload) {
-            automemory_core::baton::remember_prompt(&db, &session_id, t, &home_dir());
+            automemory_core::baton::remember_prompt(&db, effective_project_id, &session_id, t, &home_dir());
         }
         let mut parts: Vec<String> = [
             resume_once(&db, effective_project_id, &session_id, &dir_of(&project_ref.root_path)),

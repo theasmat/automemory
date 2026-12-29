@@ -121,11 +121,30 @@ pub fn build_resume(db: &Database, project_id: Option<&str>, session_id: &str, c
     let mut lines = Vec::new();
 
     // The latest hand-off from any other session, on any machine.
+    let mut handed_off = String::new();
     if let Ok(Some(b)) = db.latest_baton(project_id, None) {
         if b.from_session != session_id {
             let head: Vec<&str> = b.packet.lines().take(14).collect();
             lines.push(format!("Last hand-off ({}, {}):\n  {}", b.agent, ago(b.created_at), head.join("\n  ")));
+            handed_off = b.from_session;
         }
+    }
+
+    // What the user told other recent sessions, newest first. A session that edits nothing writes no hand-off, so a rule or a fact the user
+    // gave it would otherwise be lost; a later correction is listed above the rule it corrects.
+    let words = crate::baton::recent_words(db, project_id, &[session_id, &handed_off], 2);
+    if !words.is_empty() {
+        let items: Vec<String> = words
+            .iter()
+            .enumerate()
+            .map(|(i, (at, goal, ask))| {
+                let when = DateTime::from_timestamp(*at, 0).map(ago).unwrap_or_default();
+                let later = ask.as_deref().map(|a| format!(" / later: {}", clip(a, 160))).unwrap_or_default();
+                // the newest in full (a rule is often at the end of what the user wrote), an older one shorter
+                format!("  - {when}: {}{later}", clip(goal, if i == 0 { crate::baton::GOAL_CHARS } else { 300 }))
+            })
+            .collect();
+        lines.push(format!("What the user told other sessions (their words, newest first):\n{}", items.join("\n")));
     }
 
     // The newest session checkpoint from another session.
@@ -283,12 +302,38 @@ mod tests {
         let db = Database::open_in_memory().unwrap();
         let task = "We are adding discount codes in three steps: (1) shop/discounts.py, (2) Cart.apply_code, (3) unknown codes raise \
                     ValueError. When you get to step 3: never return None. Do only step 1 now.";
-        crate::baton::remember_prompt(&db, "s1", task, Path::new("/nonexistent-home"));
+        crate::baton::remember_prompt(&db, None, "s1", task, Path::new("/nonexistent-home"));
         build_handoff(&db, None, "s1", "claude", &dir, None).unwrap();
         let pack = build_resume(&db, None, "s2", &dir).expect("a new session sees the hand-off");
         // The whole task, decision included, reaches the next session, inside the pack's budget.
         assert!(pack.contains("goal (the user's words): We are adding discount codes") && pack.contains("never return None"), "{pack}");
         assert!(pack.len() <= RESUME_CHAR_BUDGET + 4);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_the_user_told_a_read_only_session_reaches_the_next_one_newest_first() {
+        let dir = std::env::temp_dir().join(format!("am-resume-words-{}", std::process::id()));
+        repo(&dir);
+        let db = Database::open_in_memory().unwrap();
+        let home = Path::new("/nonexistent-home");
+        // Two sessions that only read code: no hand-off is written, the user's words are all there is.
+        crate::baton::remember_prompt(&db, Some("p"), "r1", "Read-only today. Gemini CLI hook timeouts are in seconds.", home);
+        crate::baton::remember_prompt(&db, Some("p"), "r2", "Correction: Gemini CLI reads hook timeouts in milliseconds.", home);
+        crate::baton::remember_prompt(&db, Some("p"), "r2", "and keep Claude Code at seconds", home);
+        crate::baton::remember_prompt(&db, Some("other"), "x1", "Unrelated project words", home);
+        crate::baton::remember_prompt(&db, Some("p"), "s3", "continue", home);
+        let pack = build_resume(&db, Some("p"), "s3", &dir).expect("the user's words make a resume pack");
+        let (newer, older) = (pack.find("in milliseconds").unwrap(), pack.find("are in seconds").unwrap());
+        assert!(newer < older, "the correction comes first: {pack}");
+        assert!(pack.contains("later: and keep Claude Code at seconds"), "{pack}");
+        assert!(!pack.contains("Unrelated project") && !pack.contains("- just now: continue"), "only this project, not this session: {pack}");
+        // A session already in the hand-off is not repeated.
+        crate::baton::remember_prompt(&db, Some("p"), "w4", "Add discount codes", home);
+        build_handoff(&db, Some("p"), "w4", "claude", &dir, None).unwrap();
+        let pack = build_resume(&db, Some("p"), "s5", &dir).unwrap();
+        assert_eq!(pack.matches("Add discount codes").count(), 1, "{pack}");
+        assert!(pack.contains("in milliseconds") && pack.len() <= RESUME_CHAR_BUDGET + 4, "{pack}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -429,8 +429,9 @@ def setup_arm(arm: str, home: Path, repo: Path, agent: str, login: bool = False)
             if r.returncode != 0:
                 raise RuntimeError(f"connect failed: {r.stderr[:300]}")
             w = str(am_wrapper(repo.parent, home, b))
-            for f in repo.rglob("*"):
-                if not f.is_file() or ".git" in f.relative_to(repo).parts:
+            # .git/hooks too: connect's pre- and post-commit hooks call the binary, and without the wrapper they ran with your HOME
+            for f in list(repo.rglob("*")) + list((repo / ".git" / "hooks").glob("*")):
+                if not f.is_file() or (".git" in f.relative_to(repo).parts and f.parent.name != "hooks"):
                     continue
                 try:
                     text = f.read_text()

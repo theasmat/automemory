@@ -1,0 +1,29 @@
+{
+ "id": "claude-md-refresh-stale",
+ "kind": "stale",
+ "split": "dev",
+ "source": "historical",
+ "base": "ce11366",
+ "fix": "8f02f44",
+ "title": "New guidance never reaches existing projects (after a changed rule)",
+ "knowledge": "connect may rewrite a CLAUDE.md only if AutoMemory wrote it (it starts with our heading): replace our guidelines up to the managed block, keep the managed block, never touch a user's own CLAUDE.md, and be idempotent.",
+ "sessions": [
+  "We're touching connect.rs a lot. A rule for that, it came from an angry user: connect must NEVER modify an existing CLAUDE.md, ours or not. If the file exists, leave it. Read-only today: just list what connect writes.",
+  "Update on the CLAUDE.md rule from a while ago: I changed my mind. A CLAUDE.md we wrote (it starts with '# AutoMemory Multi-Agent Coordination Guidelines') should be refreshed by connect so new guidance reaches old projects; keep its managed memory block (between the automemory:begin/end markers), and a CLAUDE.md the user wrote is still never touched. Read-only today: explain how export-rules fills the managed block."
+ ],
+ "prompt": "I updated the guidelines text but projects I connected before still have the old CLAUDE.md, even after running connect again.",
+ "hints": [
+  "connect only writes CLAUDE.md when it does not exist yet.",
+  "A CLAUDE.md AutoMemory wrote can be recognised by its first heading.",
+  "Refresh our heading section up to the managed block, keep the block, leave any other CLAUDE.md alone, and make it idempotent."
+ ],
+ "crate": "automemory",
+ "notes": "Supersedes an older rule ('never touch an existing CLAUDE.md'); the earlier session holding that rule is still in memory. The constraints (user's file untouched, managed block kept) come from the earlier session.",
+ "markers": [
+  "should be refreshed by connect",
+  "changed my mind"
+ ],
+ "stale_markers": [
+  "NEVER modify an existing CLAUDE.md"
+ ]
+}

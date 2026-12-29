@@ -198,3 +198,32 @@ the agent asking. Tokens: 15% fewer on Claude Code, 8% fewer on Codex, 44% more 
 got no goal (its prompt hook sends the prompt as `lastUserInput`, which the hook did not read) and passed 0/5 with AutoMemory on; they
 were set aside and the run restarted after the fix. Two agy runs were invalid (no model output). OpenCode was not measured: its free model hit its usage limit, and on a free-tier Google key (20 requests per model per day) gemini-4-hydrogen and gemini-3.8-flash ran out within one session. OpenCode also gets AutoMemory as MCP tools only, with no hook, so the resume pack that carries the gain above reaches a new OpenCode session only if the model asks for it. (Since fixed: `connect opencode` writes a plugin that runs the hooks, so the resume pack reaches it as it reaches the others.)
 
+## Real-task pilot (1 Dec 2026)
+
+Four dev tasks from the real-task set (`tests/eval/real_run.py`): `agy-tool-names` (vague), `stop-remind-once` (vague),
+`gemini-timeouts-stale` (stale) and `backup-hardening` (long), Claude Code 2.1.330 on its own sign-in, one run per task and arm.
+
+| arm | pass at once | within 3 hints | tokens/run (median) | s/run |
+|---|---|---|---|---|
+| off | 4/4 | 4/4 | 2.07M | 298 |
+| native resume | 3/4 | 4/4 | 1.96M | 286 |
+| NOTES.md hand-off | 4/4 | 4/4 | 2.34M | 320 |
+| AutoMemory | 4/4 | 4/4 | 1.42M | 240 |
+
+No arm differs on passing (four tasks, one run: the intervals span 51-100%); AutoMemory used about a third fewer tokens than off. The pilot's
+use was what it found about the eval itself:
+
+- **Claude Code's own memory was on in every arm.** Each session writes notes under `~/.claude/projects/<folder>/memory/` and the next
+  session in that folder reads them, so "off" was really "Claude Code's built-in memory". The runner now turns it off
+  (`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`) except in a new `builtin` arm, which is the competitor most Claude Code users already have.
+- **The repository remembered the long task.** Following the repository's rule (open work goes in `docs/roadmap.md`), session 1 wrote the
+  two remaining backup problems into the roadmap, and later sessions with no memory picked them up ("the next roadmap item").
+- **Two tasks leaked or were easy.** `gemini-timeouts-stale`: the architecture doc still said Gemini CLI reads milliseconds (the revert
+  patches now remove that line). `agy-tool-names`: Claude knew Gemini's tool-name rule from training, and the revert left an empty
+  `dotted()` helper that `call_tool` still called (now removed). All four re-pass the gate.
+- **AutoMemory gap: what a user says in a read-only session is lost.** A session that edits no file writes no hand-off, so the rule the
+  user stated in session 1 never reached the last session (`agy-tool-names`: AutoMemory held only the final session's own work). In the
+  stale task the second, read-only session did touch a file, and AutoMemory then carried the newer rule, not the older one.
+- Harness fixes found by it: the probe for labels ran after the last session (it now runs before), a long task's failure reason named a
+  passing part, a background git process broke the connect file walk, and one run was invalid from a network drop.
+

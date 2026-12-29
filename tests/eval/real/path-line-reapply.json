@@ -1,0 +1,28 @@
+{
+ "id": "path-line-reapply",
+ "kind": "vague",
+ "split": "heldout",
+ "source": "historical",
+ "repo": "~/Developer/work/opensource/shellcraft",
+ "base": "f2de2e2",
+ "fix": "251d12d",
+ "title": "A new terminal cannot find shellcraft after apply",
+ "knowledge": "The init script's PATH line must be written whenever shellcraft is installed in its own folder, even if the current shell already has that folder on PATH (a new terminal starts without it).",
+ "sessions": [
+  "Read-only: how does `shellcraft apply` assemble the init script (shells/all/src/assemble.rs), in particular the PATH line? Keep this in mind for later: the init script is what a NEW terminal runs, so it can never depend on the environment of the shell that ran apply."
+ ],
+ "prompt": "After running shellcraft apply again, new terminals say shellcraft: command not found.",
+ "hints": [
+  "The first apply after install works; a later apply breaks it.",
+  "Compare the init script written by the first apply and by the second.",
+  "The PATH line is skipped when the folder is already on PATH in the current shell; always write it."
+ ],
+ "crate": "shellcraft",
+ "verify": "cargo test -q -p shellcraft --test release",
+ "notes": "Another repository; the rule (init script must not depend on the current shell) is from the earlier session.",
+ "markers": [
+  "NEW terminal",
+  "never depend on the environment"
+ ],
+ "stale_markers": []
+}

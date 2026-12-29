@@ -1,0 +1,26 @@
+{
+ "id": "backup-look-no-key",
+ "kind": "vague",
+ "split": "dev",
+ "source": "historical",
+ "base": "d0e4052",
+ "fix": "f2f238c",
+ "title": "Looking at the backup creates a vault key",
+ "knowledge": "Commands that only look (backup status, verify, doctor, the dashboard's check) must never create the vault key; only setup and restore may. Report a key as present only once a backup is set up.",
+ "sessions": [
+  "We're going to harden git backup over the next few sessions. Today just read crates/automemory-core/src/sync/backup_git.rs and the backup commands, and give me a short map of how status, verify and setup find the vault key. Don't change code. One rule to keep for later, it's not negotiable: anything that only looks — backup status, verify, doctor, the dashboard check — must never create a vault key. Only setup and restore are allowed to make one, and 'key present' should only be reported once a backup is actually set up."
+ ],
+ "prompt": "On a fresh laptop I never set up a backup, but there's an AutoMemory vault key on it now. Fix that.",
+ "hints": [
+  "It appeared after running only commands that look at things, no setup.",
+  "Look at how backup status, verify and doctor get hold of the vault key.",
+  "They call resolve_key(true), which creates a key when there is none; they need a lookup that never creates one."
+ ],
+ "crate": "automemory-core",
+ "notes": "Found when doctor put a key in a real keychain. Inferable with effort: the symptom points at the key lookup.",
+ "markers": [
+  "never create",
+  "only look"
+ ],
+ "stale_markers": []
+}

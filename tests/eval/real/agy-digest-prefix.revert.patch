@@ -1,0 +1,39 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index cdabdb7..37cb19c 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -28,7 +28,6 @@ What has shipped, by area. Dates are in `git log`. Open work: [docs/roadmap.md](
+ - OpenCode hooks: `automemory connect opencode` also writes a plugin (`.opencode/plugins/automemory.js`, or `~/.config/opencode/plugins/` with `--global`) that runs `automemory hook --agent opencode` on session start, each prompt, before and after each tool, when the session goes idle and before a compaction. What the prompt hook returns (the resume pack, waiting notes) is added to the user's message, so a new OpenCode session starts with the previous session's state like Claude Code, Codex and Antigravity do; a guardrail deny or ask blocks the tool call with the reason. Before, OpenCode had MCP only and got nothing unless the model called a tool. `disconnect opencode` deletes the plugin unless it was edited. Checked end to end with OpenCode 1.19.6 against a local stub model.
+ ### Fixed
+ - Hand-off: files a session changed in a git worktree were listed with absolute paths; they are now relative to the checkout.
+-- Antigravity: the prompt digest reached agy as "[AutoMemory] [AutoMemory] Since your last prompt ..."; the prefix is now written once.
+ - OpenCode: `automemory connect opencode` now works. It wrote an `mcpServers` block to `.opencode/config.json` (global: `~/.opencode/config.json`), a file and format OpenCode never reads, so OpenCode saw no AutoMemory tools. It now writes OpenCode's `mcp` block (`type: local`, command as a list) to `.opencode/opencode.json` (global: `~/.config/opencode/opencode.json`), and `disconnect` removes it and the old entry. Found running OpenCode in the multi-agent eval.
+ - Multi-agent decisions, found by the multi-agent memory research and reproduced: an agent's `decision.record` silently superseded a person's decision on the same topic, and agents recording one topic at the same moment left several decisions in force (4 of 4 in a race test). Recording is now one write transaction that supersedes every active decision on the topic; an agent's decision on a topic a person decided is kept as a proposal ("proposed" in the MCP reply, a `decision_override` item in the Inbox; approving puts it in force). "human" and "room" are no longer accepted as an author from an MCP call or an unproven `--agent room`. A superseded decision is no longer recalled as a verified fact (its note was left active before). `automemory decision record` says when its decision was only proposed.
+ ### Fixed
+diff --git a/crates/automemory-cli/src/commands/hook.rs b/crates/automemory-cli/src/commands/hook.rs
+index ef476af..5b61b9b 100644
+--- a/crates/automemory-cli/src/commands/hook.rs
++++ b/crates/automemory-cli/src/commands/hook.rs
+@@ -761,9 +761,7 @@ fn agy_injection(parts: &[String]) -> Value {
+     if parts.is_empty() {
+         return json!({});
+     }
+-    // One prefix: a part such as the prompt digest may already carry it ("[AutoMemory] [AutoMemory] Since ..." before).
+-    let body: Vec<&str> = parts.iter().map(|p| p.trim_start_matches("[AutoMemory] ")).collect();
+-    json!({ "injectSteps": [{ "ephemeralMessage": format!("[AutoMemory] {}", body.join(" ")) }] })
++    json!({ "injectSteps": [{ "ephemeralMessage": format!("[AutoMemory] {}", parts.join(" ")) }] })
+ }
+ 
+ /// `hookSpecificOutput` carrying extra model-visible context.
+@@ -1531,11 +1529,4 @@ mod native_hook_tests {
+         assert!(!has_unique_step_id("not json"));
+     }
+ 
+-    #[test]
+-    fn agy_injection_names_automemory_once() {
+-        let v = agy_injection(&["[AutoMemory] Since your last prompt, other sessions changed: x.".to_string(), "Boot note.".to_string()]);
+-        let msg = v["injectSteps"][0]["ephemeralMessage"].as_str().unwrap();
+-        assert_eq!(msg, "[AutoMemory] Since your last prompt, other sessions changed: x. Boot note.");
+-        assert_eq!(agy_injection(&[]), json!({}));
+-    }
+ }

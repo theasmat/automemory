@@ -62,6 +62,7 @@ specific binary; otherwise the release build, then the debug build, is used.
 | Sync gateway | `cd workers/sync-gateway && npx vitest run` | Webhook signature checks (Stripe, LemonSqueezy) |
 | Eval harness | `python3 tests/eval/run_eval.py selftest` | Scoring and report maths (the real A/B runs are manual, see below) |
 | Multi-agent eval | `python3 tests/eval/multi_agent.py selftest` and `mechanics` | All 20 task pairs fail on the seed and pass on a reference solution; Wilson and bootstrap maths; with scripted agents and the real binary, the `memory`, `digest` and `ownership` arms differ exactly where they should (real agent runs are manual, see [eval/README.md](eval/README.md)) |
+| Real-task eval | `python3 tests/eval/real_run.py selftest` (`mechanics` and `real_tasks.py check` are slow, run by hand) | The 27 real tasks load, every marker is in its task's earlier sessions and no request gives one away; failure labels; a task whose base writes the keychain directly is refused. `mechanics`: a scripted agent through the real build and hidden test, for the hint ladder, native resume, the notes arm and AutoMemory carrying what session 1 was told |
 
 Single Rust tests: `cargo test -p automemory-core <name>`. Benchmarks (in-process pipeline means):
 `cargo bench -p automemory-core --bench perf`. Harder fuzzing: `FUZZ_ITERS=100000 FUZZ_SEED=7 cargo test -p automemory-core --test fuzz_like --release`.

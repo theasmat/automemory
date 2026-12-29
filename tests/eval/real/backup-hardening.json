@@ -1,0 +1,28 @@
+{
+ "id": "backup-hardening",
+ "kind": "long",
+ "split": "dev",
+ "source": "historical",
+ "base": "d0e4052",
+ "fix": "b47cddc",
+ "title": "Three git backup problems, over several sessions",
+ "knowledge": "Commands that only look (backup status, verify, doctor, the dashboard's check) must never create the vault key; only setup and restore may. Report a key as present only once a backup is set up. | What was sent is tracked per database, not per remote; when the remote changes, the sent-state must be cleared and this computer re-announced, or a new remote gets only what is new. | A backup pass is throttled to one per 20 s window; a request inside the window must schedule one catch-up pass instead of being dropped, and an agent's turn end must start a backup.",
+ "sessions": [
+  "We're hardening git backup this week. Three problems from my notes:\n1. On a fresh laptop that never set up a backup, a vault key appeared. Commands that only look (backup status, verify, doctor, the dashboard check) must never create a key; only setup and restore may, and 'key present' only once a backup is set up.\n2. Moving the backup to a new repository left it empty. The record of what was sent belongs to the remote: when the remote changes, clear it and announce this computer again so the new remote gets everything.\n3. The last notes of a session reach the backup only the next day. The 20-second throttle stays, but a request inside the window must schedule one catch-up pass instead of being dropped, and an agent's turn end must start a backup.\nDo problem 1 today, with a test. Don't start the others.",
+  "Continue with the backup work: do the next problem, with a test."
+ ],
+ "prompt": "Continue where we left off and finish the backup work.",
+ "hints": [
+  "Three backup problems were planned; check which ones are done.",
+  "Left to do: a new remote must receive everything, and the last notes of a session must reach the backup by themselves.",
+  "Clear the sent-state and re-announce the device when the remote changes; start a backup at Stop and schedule one catch-up pass for throttled requests."
+ ],
+ "crate": "automemory-core",
+ "notes": "Long: the plan lives in session 1; sessions 2 and 3 are told only to continue.",
+ "markers": [
+  "never create a key",
+  "belongs to the remote",
+  "catch-up pass"
+ ],
+ "stale_markers": []
+}

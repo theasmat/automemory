@@ -19,9 +19,23 @@ fn ask_key(session: &str) -> String {
     format!("session_ask:{session}")
 }
 
+/// The project's sessions that the user spoke to, newest first, with when (unix seconds): a read-only session writes no hand-off, so this
+/// is how what the user told it reaches the next session.
+fn recent_key(project_id: Option<&str>) -> String {
+    format!("recent_asks:{}", project_id.unwrap_or("-"))
+}
+
+const RECENT_SESSIONS: usize = 6;
+
+fn recent(db: &Database, project_id: Option<&str>) -> Vec<(String, i64)> {
+    db.sync_kv_get(&recent_key(project_id))
+        .and_then(|v| serde_json::from_str(&v).ok())
+        .unwrap_or_default()
+}
+
 /// Kept by the prompt hook: the session's first prompt is its goal, every later one its latest ask. Secrets removed and the home folder
 /// shown as `~` before anything is stored; local to this computer until a hand-off carries it.
-pub fn remember_prompt(db: &Database, session: &str, text: &str, home: &std::path::Path) {
+pub fn remember_prompt(db: &Database, project_id: Option<&str>, session: &str, text: &str, home: &std::path::Path) {
     if session == "unknown-session" {
         return;
     }
@@ -31,6 +45,24 @@ pub fn remember_prompt(db: &Database, session: &str, text: &str, home: &std::pat
     } else {
         db.sync_kv_set(&ask_key(session), &crate::text::clip(&t, ASK_CHARS));
     }
+    let mut list = recent(db, project_id);
+    list.retain(|(s, _)| s != session);
+    list.insert(0, (session.to_string(), Utc::now().timestamp()));
+    list.truncate(RECENT_SESSIONS);
+    db.sync_kv_set(&recent_key(project_id), &serde_json::to_string(&list).unwrap_or_default());
+}
+
+/// What the user told the project's other recent sessions, newest first: (when, goal, latest ask), at most `max`, leaving out `skip`.
+pub fn recent_words(db: &Database, project_id: Option<&str>, skip: &[&str], max: usize) -> Vec<(i64, String, Option<String>)> {
+    recent(db, project_id)
+        .into_iter()
+        .filter(|(s, _)| !skip.contains(&s.as_str()))
+        .filter_map(|(s, at)| {
+            let (goal, ask) = session_goal(db, &s);
+            goal.map(|g| (at, g, ask))
+        })
+        .take(max)
+        .collect()
 }
 
 /// What the user asked `session`: its goal and, when there was a later prompt, the latest ask.
@@ -266,18 +298,18 @@ mod tests {
     fn packet_leads_with_the_users_goal_and_latest_ask_scrubbed() {
         let db = Database::open_in_memory().unwrap();
         let home = std::path::Path::new("/Users/alice");
-        remember_prompt(&db, "sess-a", "Add discount codes in /Users/alice/shop, three steps; key sk-abcdefghijklmnopqrstuvwxyz1234", home);
+        remember_prompt(&db, None, "sess-a", "Add discount codes in /Users/alice/shop, three steps; key sk-abcdefghijklmnopqrstuvwxyz1234", home);
         let packet = build_packet(&db, None, "sess-a", "claude", None).unwrap();
         let second = packet.lines().nth(1).unwrap();
         assert!(second.starts_with("goal (the user's words): Add discount codes in ~/shop"), "{packet}");
         assert!(!packet.contains("sk-abcdefghijklmnopqrstuvwxyz1234") && !packet.contains("latest ask"), "{packet}");
-        remember_prompt(&db, "sess-a", "now do step 2", home);
-        remember_prompt(&db, "sess-a", "   ", home);
+        remember_prompt(&db, None, "sess-a", "now do step 2", home);
+        remember_prompt(&db, None, "sess-a", "   ", home);
         let packet = build_packet(&db, None, "sess-a", "claude", None).unwrap();
         assert!(packet.contains("goal (the user's words): Add discount codes") && packet.contains("latest ask: now do step 2"), "{packet}");
         // another session's prompts are not this one's goal; an unnamed session keeps nothing
         assert!(!build_packet(&db, None, "sess-b", "claude", None).unwrap().contains("goal"));
-        remember_prompt(&db, "unknown-session", "x", home);
+        remember_prompt(&db, None, "unknown-session", "x", home);
         assert_eq!(session_goal(&db, "unknown-session"), (None, None));
     }
 }

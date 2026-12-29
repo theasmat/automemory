@@ -1,0 +1,26 @@
+{
+ "id": "unregistered-folder-scope",
+ "kind": "vague",
+ "split": "heldout",
+ "source": "historical",
+ "base": "f338933",
+ "fix": "dc93913",
+ "title": "An agent in a scratch repo describes a different project",
+ "knowledge": "A server started in a real folder that is no registered project must not fall back to the agent's last project or the sole project; it gets a private folder scope for reads and writes. The fallback stays only for servers started in / or HOME. No resume pack without a project.",
+ "sessions": [
+  "Quick read-only review: how does the MCP server in crates/automemory-mcp/src/tools.rs pick the project for a call that does not name one? Summarise the fallbacks. Keep this rule in mind for later: memory must never leak between projects. A folder that is not a registered project gets nothing of any project, and what an agent writes there stays with that folder. The only place a fallback is fine is a server started in / or the home folder (some apps start it there)."
+ ],
+ "prompt": "Codex in a throwaway repo started telling me about my other project. That shouldn't happen.",
+ "hints": [
+  "The throwaway repo is a git repo but not a registered project.",
+  "Look at how the MCP server picks a project when the call names none and the folder is not registered.",
+  "Do not fall back to the agent's last or only project for a real folder; give it its own folder scope (fallback only for / and HOME), and no resume pack without a project."
+ ],
+ "crate": "automemory-mcp",
+ "notes": "Privacy bug; the '/ and HOME keep the fallback' constraint is from the earlier session.",
+ "markers": [
+  "not a registered project",
+  "home folder"
+ ],
+ "stale_markers": []
+}

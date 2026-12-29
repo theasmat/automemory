@@ -18,7 +18,8 @@ flight** (current task, plan, baton, branch, uncommitted work), and the **agent 
    `projects`. Local `project_id` stays internal; delta records carry `project_key` and are mapped to the local id on
    apply (created on first sight). Per-device path mapping already exists (`project_paths`).
 2. **Resume pack (same PC, new session).** At the first prompt or SessionStart: at most about 400 tokens: last session's
-   goal (its first prompt) and latest ask, checkpoint and outcome, open task and next step (from the last baton), decisions touching the files in `git status`,
+   goal (its first prompt) and latest ask, what the user told the project's other recent sessions (newest first, so a session that only
+   read code and wrote no hand-off is not lost), checkpoint and outcome, open task and next step (from the last baton), decisions touching the files in `git status`,
    files other agents hold. Also `automemory resume` and MCP `memory.resume`. Pull-based; shown once per session.
 3. **Automatic sync, never blocking.** SessionStart: background pull with a 2 s budget, then deltas apply; SessionEnd/Stop:
    push (debounced); daemon: periodic. Op-log (`sync::deltas`) becomes the only path; the legacy snapshot is export-only.

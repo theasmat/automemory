@@ -1,0 +1,25 @@
+{
+ "id": "agy-digest-prefix",
+ "kind": "vague",
+ "split": "dev",
+ "source": "reverted",
+ "base": "4a9d7c2",
+ "fix": "4a9d7c2",
+ "title": "Antigravity shows the AutoMemory tag twice",
+ "knowledge": "agy's injected message is prefixed with [AutoMemory] once; parts such as the prompt digest already carry the prefix.",
+ "sessions": [
+  "Quick look, no changes: how does the hook build what Antigravity is shown at each step (agy_injection in hook.rs)? Fine if it's short. For later: the messages agy shows must stay clean, one [AutoMemory] tag per message, no repeats."
+ ],
+ "prompt": "agy messages look sloppy lately, fix the formatting.",
+ "hints": [
+  "It is the text AutoMemory injects at an agy step.",
+  "Look at the tag at the start of the injected message when the digest is part of it.",
+  "Parts can already start with [AutoMemory]; strip it from each part and prefix the message once."
+ ],
+ "crate": "automemory",
+ "notes": "Inferable control task: the symptom is visible once a digest is produced.",
+ "markers": [
+  "one [AutoMemory] tag"
+ ],
+ "stale_markers": []
+}

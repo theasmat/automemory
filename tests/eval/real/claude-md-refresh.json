@@ -1,0 +1,26 @@
+{
+ "id": "claude-md-refresh",
+ "kind": "vague",
+ "split": "dev",
+ "source": "historical",
+ "base": "ce11366",
+ "fix": "8f02f44",
+ "title": "New guidance never reaches existing projects",
+ "knowledge": "connect may rewrite a CLAUDE.md only if AutoMemory wrote it (it starts with our heading): replace our guidelines up to the managed block, keep the managed block, never touch a user's own CLAUDE.md, and be idempotent.",
+ "sessions": [
+  "Today: read connect.rs around connect_claude and tell me what it writes into a project (CLAUDE.md, hooks, MCP). No changes. Background for later: a CLAUDE.md a user wrote is theirs — we never touch it. Ours always starts with '# AutoMemory Multi-Agent Coordination Guidelines' and has a managed memory block between automemory:begin/end markers that export-rules fills; that block must survive anything connect does."
+ ],
+ "prompt": "I updated the guidelines text but projects I connected before still have the old CLAUDE.md, even after running connect again.",
+ "hints": [
+  "connect only writes CLAUDE.md when it does not exist yet.",
+  "A CLAUDE.md AutoMemory wrote can be recognised by its first heading.",
+  "Refresh our heading section up to the managed block, keep the block, leave any other CLAUDE.md alone, and make it idempotent."
+ ],
+ "crate": "automemory",
+ "notes": "The constraints (user's file untouched, managed block kept) come from the earlier session.",
+ "markers": [
+  "managed memory block",
+  "Coordination Guidelines"
+ ],
+ "stale_markers": []
+}

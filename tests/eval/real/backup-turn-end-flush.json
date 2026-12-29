@@ -1,0 +1,26 @@
+{
+ "id": "backup-turn-end-flush",
+ "kind": "vague",
+ "split": "dev",
+ "source": "historical",
+ "base": "74a7812",
+ "fix": "b47cddc",
+ "title": "The last notes of the day never reach the backup",
+ "knowledge": "A backup pass is throttled to one per 20 s window; a request inside the window must schedule one catch-up pass instead of being dropped, and an agent's turn end must start a backup.",
+ "sessions": [
+  "Read-only today: explain how the automatic git backup is triggered (hooks, throttle, background pass) in crates/automemory-core/src/sync/auto.rs and the hook command. For later: I don't want a backup on every hook, the 20-second throttle stays. But a request that lands inside the window must not be dropped — it should schedule one catch-up pass. And when an agent's turn ends, that should kick off a backup too."
+ ],
+ "prompt": "My notes from the end of a session don't show up in the backup until the next day. Fix it.",
+ "hints": [
+  "Nothing is wrong with the backup itself; it just does not run at the right moments.",
+  "Look at what happens to a backup request that arrives while the throttle window is closed, and which hooks start one.",
+  "Turn end (Stop) should start a backup, and a throttled request should schedule one catch-up pass instead of being dropped."
+ ],
+ "crate": "automemory-core",
+ "notes": "Timing bug; the throttle must stay.",
+ "markers": [
+  "catch-up pass",
+  "turn ends"
+ ],
+ "stale_markers": []
+}
