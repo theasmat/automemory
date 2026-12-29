@@ -822,7 +822,7 @@ pub(crate) fn connect_codex(
     println!("  🪝 Registered hooks in: {}", hooks_json.display());
     println!("  ⚠️  Codex skips new hooks until trusted: run `codex`, open /hooks, review and trust them.");
     if !global {
-        println!("     Project-level .codex/ is only loaded for trusted projects.");
+        println!("     Project-level .codex/ is only loaded for trusted projects. `codex exec` (scripts, CI) never asks, so add this folder under [projects.\"<path>\"] trust_level = \"trusted\" in ~/.codex/config.toml first.");
     }
     Ok(())
 }

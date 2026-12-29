@@ -1,0 +1,26 @@
+{
+ "id": "stale-mcp-doctor",
+ "kind": "vague",
+ "split": "dev",
+ "source": "historical",
+ "base": "8170a19",
+ "fix": "2bb0fd4",
+ "title": "Agents keep applying old rules after an upgrade",
+ "knowledge": "An MCP server keeps running the code it started with; after `automemory update` replaces the binary, servers that started before the replacement run old rules until the agent restarts. doctor should name them (pid) so the user can restart that agent; servers started after the replacement are fine.",
+ "sessions": [
+  "Read-only: walk me through what `automemory doctor` checks today (crates/automemory-cli/src/commands/doctor.rs). Context for later: last week Antigravity kept applying yesterday's room rules after I had installed a new build. My guess is its MCP server process was started before the upgrade and kept running the old code. I want doctor to tell me which ones, by pid, so I know which agent to restart."
+ ],
+ "prompt": "After updating AutoMemory, one of my agents still behaves like the old version. Make this easier to catch.",
+ "hints": [
+  "The agent's AutoMemory process is long-running.",
+  "A process keeps running the binary it started with, even after the file is replaced.",
+  "Have doctor list automemory mcp processes that started before the installed binary's modification time, with their pid."
+ ],
+ "crate": "automemory",
+ "notes": "Open-ended request; the earlier session narrows it to doctor naming old server pids.",
+ "markers": [
+  "by pid",
+  "before the upgrade"
+ ],
+ "stale_markers": []
+}

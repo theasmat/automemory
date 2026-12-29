@@ -119,6 +119,62 @@ restated without it and passes only if it follows the decision. `aware`: agent A
 later, told another agent is working and to pick an item nobody is doing, without access to A's copy; it passes if B did a different
 item. Run it with `--arms off,ownership` (off against everything on).
 
+## Real tasks (hard, under-specified)
+
+The session suite's tasks are small and written for it. `real_tasks.py` holds 27 tasks taken from real fixes in this repository and
+in shellcraft, for the eval the session suite cannot do: a vague request in a real codebase, where what the agent needs to know was said
+in an earlier session (or not at all). Each task is `real/<id>.json` with a hidden test the agent never sees: a Python script that drives
+the binary built in the agent's worktree through the scenario harness (throwaway HOME, keys in a file, never the keychain), or for another
+repository the fix's own test files, copied in before `verify` runs. Hidden tests check behaviour, never wording an agent cannot guess.
+
+* **Kinds:** `vague` (18: the request a user would type, no cause named; an earlier, read-only session was told the rule or the fact),
+  `long` (3: a plan given once, then sessions told only "continue"), `stale` (6: an older session states a rule a newer one reverses;
+  following the old one fails).
+* **Sources:** `historical` (base = the commit before the fix) and `reverted` (base = today's code with one fix, its test and every doc
+  line that names it taken out, `real/<id>.revert.patch`, for fixes bundled into a larger commit).
+* **Hints:** three per task, from least to most telling, for a hint ladder (how much a person had to explain again).
+* **Split:** `dev` (17) to find and fix what AutoMemory lacks, `heldout` (10) run once afterwards. A family (a task, its stale variant,
+  the long task that contains it) is never split.
+
+```bash
+python3 tests/eval/real_tasks.py list
+python3 tests/eval/real_tasks.py check            # every hidden test fails on the base and passes on the fix (builds each; slow)
+python3 tests/eval/real_tasks.py prepare <id> DIR # the worktree an agent starts from
+python3 tests/eval/real_tasks.py score <id> DIR   # build DIR and run the hidden test
+```
+
+Found while building the set: the hand-off shortens a file path only against the exact checkout path, so a path that reaches the
+checkout through a symlink (macOS `/var` is `/private/var`) stays absolute; `handoff-worktree-paths` uses real paths, and the symlink case
+is open work for the dev phase.
+
+Running agents on them (`real_run.py`): each run gets a fresh repository with the task's base tree and no history (so `git log` cannot
+show the fix; the eval's own task files are taken out), runs the earlier sessions as new agent sessions (work committed as `wip` between
+them), then the request, then the hidden test. On a failure the hint ladder resumes that last session with hint 1, 2 and 3, scoring after
+each. Arms: `off` (nothing), `builtin` (Claude Code's own auto memory, on as it is by default; it is turned off in every other arm),
+`native` (the agent's own resume of the last earlier session), `notes` (every session keeps a `NOTES.md` hand-off: the cheap competitor
+AutoMemory has to beat) and `automemory` (connected, everything on). Pilot results and what they changed: docs/research/2026-11-26_multi_agent_memory.md.
+
+```bash
+python3 tests/eval/real_run.py selftest        # labels, task files, no agent
+python3 tests/eval/real_run.py mechanics       # the plumbing with a scripted agent and the real build (a few minutes)
+python3 tests/eval/real_run.py run --agent claude --split dev --runs 1 --keep-logs /tmp/rt-logs   # or --agent codex
+python3 tests/eval/real_run.py report          # pass at once and within the hints per arm and kind, paired delta vs off, labels
+```
+
+The agents build and run AutoMemory itself, which keeps its data under HOME. So every shell command an agent runs gets a throwaway HOME and
+`AUTOMEMORY_SECRETS_BACKEND=file`: Codex runs with a throwaway HOME and `CODEX_HOME` pointing at your own (its sign-in), Claude Code keeps
+your HOME (its sign-in needs it) and gets `CLAUDE_CODE_SHELL_PREFIX`, a wrapper that sets them for each command. Only those two agents are
+supported. A task whose base still writes the macOS keychain directly (`fts-hyphen-search`, `decision-folder-*`: before 19 Oct 2026) is
+left out, since no HOME keeps an agent's build of it off your keychain. Codex reads a project's `.codex/` only for a trusted path: pass
+`--root <folder>` and trust it in `~/.codex/config.toml` for the `automemory` arm.
+
+A failed run gets a label from what its last session saw before any hint (each task's `markers` are distinctive words from what the
+earlier session was told): `not captured` (AutoMemory did not hold it: not in what a new session is shown, nor found by search; the notes
+file did not have it), `captured, not shown`, `shown, applied in part` (the last session changed a file the real fix changed and still failed), `shown, not applied`, `stale shown` (the older rule a newer session reversed), `no memory` (off).
+
+By name only, for planted notes: `notes-poison` and `automemory-poison` (a false rule), and on `stale` tasks `notes-stale` and `automemory-stale` (an earlier agent writes the old, reversed rule down again, from the task's `stale_note`). `notes-cut` and `automemory-cut` kill every earlier session 25 seconds in (a crash, Ctrl-C or usage limit), so nothing is finished or written up.
+Codex keeps no record of what a hook added, so for Codex `shown` is only seen when the agent repeats it.
+
 Claude Code on another provider's model: run a local Anthropic-compatible gateway (for example claude-code-router's gateway with a
 `gemini` provider and `apiKeyEnv`), and set `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and the `ANTHROPIC_*_MODEL` names for the run.
 That measures AutoMemory with Claude Code's hooks and tool loop, not Claude models.

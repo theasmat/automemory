@@ -1,0 +1,27 @@
+{
+ "id": "zsh-path-word-highlight",
+ "kind": "vague",
+ "split": "heldout",
+ "source": "historical",
+ "repo": "~/Developer/work/opensource/shellcraft",
+ "base": "6e0fa96",
+ "fix": "3e8e75f",
+ "title": "zsh prints an error while typing ../",
+ "knowledge": "In zsh, $reswords is an array, not an associative array: $+reswords[$w] evaluates $w as an arithmetic subscript, so a word like ../ is parsed as a number ('bad floating point constant'). Test membership with $reswords[(Ie)$w].",
+ "sessions": [
+  "We're working on shellcraft's zsh syntax highlighting (shells/zsh/templates/suggest.j2). Today just explain how a word is classified as command/alias/builtin/keyword. No changes. Something I learned about zsh while reading its docs, for later: $commands, $aliases, $functions and $builtins are associative arrays, but $reswords is a plain array. Indexing it with a word does arithmetic on the word."
+ ],
+ "prompt": "In zsh, typing cd ../ prints a weird error under the prompt. Fix it.",
+ "hints": [
+  "It happens in the highlighter, for words that look like paths or numbers.",
+  "Look at how the highlighter checks whether a word is a reserved word.",
+  "$reswords is an array, so $+reswords[$w] does arithmetic on the word; use $reswords[(Ie)$w]."
+ ],
+ "crate": "shellcraft",
+ "verify": "cargo test -q -p shellcraft --test highlight",
+ "notes": "Another repository; external zsh knowledge.",
+ "markers": [
+  "$reswords is a plain array"
+ ],
+ "stale_markers": []
+}

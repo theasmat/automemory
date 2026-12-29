@@ -8,7 +8,7 @@ use uuid::Uuid;
 pub const BATON_CHAR_BUDGET: usize = 1600;
 
 /// The goal line is the user's first prompt of the session (the task), clipped to this many characters; the latest ask to `ASK_CHARS`.
-pub const GOAL_CHARS: usize = 600;
+pub const GOAL_CHARS: usize = 1500;
 pub const ASK_CHARS: usize = 300;
 
 fn goal_key(session: &str) -> String {

@@ -138,6 +138,15 @@ impl<'a> TimeSpanDigestEngine<'a> {
                     }
                 }
 
+                // A file written from the shell (`printf > f`, `sed -i`, `tee`) is an edit too: agents often skip their edit tools.
+                if is_command && !is_edit {
+                    let written = cmd_opt.map(shell_written_files).unwrap_or_default();
+                    if !written.is_empty() {
+                        metrics.edits_count += 1;
+                        files_modified_set.extend(written);
+                    }
+                }
+
                 // Check for test execution
                 let is_test_run = cmd_opt.is_some_and(|c| {
                     let lc = c.to_lowercase();
@@ -407,10 +416,56 @@ impl<'a> TimeSpanDigestEngine<'a> {
     }
 }
 
+/// Files a shell command writes, read from its words: `> f`, `>> f`, `tee f`, `sed -i … f`. A guess from the text (no quoting rules, no
+/// `cp`/`mv`/`rm`), enough to tell an editing session from a reading one; `/dev/…` and fd redirects (`2>&1`) are not files.
+pub fn shell_written_files(cmd: &str) -> Vec<String> {
+    let clean = |t: &str| t.trim_matches(|c| c == '\'' || c == '"' || c == ';' || c == ')').to_string();
+    let words: Vec<&str> = cmd.split_whitespace().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let w = words[i];
+        let target = if w == ">" || w == ">>" {
+            i += 1;
+            words.get(i).map(|t| clean(t))
+        } else if let Some(rest) = w.strip_prefix(">>").or_else(|| w.strip_prefix('>')) {
+            Some(clean(rest))
+        } else if w == "tee" {
+            let mut j = i + 1;
+            while words.get(j).is_some_and(|t| t.starts_with('-')) {
+                j += 1;
+            }
+            i = j;
+            words.get(j).map(|t| clean(t))
+        } else if w == "sed" && words[i + 1..].iter().take_while(|t| !matches!(**t, "|" | "&&" | ";")).any(|t| t.starts_with("-i")) {
+            // the last word of the segment is the file (the first non-flag one is the script)
+            words[i + 1..].iter().take_while(|t| !matches!(**t, "|" | "&&" | ";")).filter(|t| !t.starts_with('-')).skip(1).last().map(|t| clean(t))
+        } else {
+            None
+        };
+        if let Some(t) = target.filter(|t| !t.is_empty() && !t.starts_with('&') && !t.starts_with("/dev/")) {
+            out.push(t);
+        }
+        i += 1;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use chrono::Duration;
+
+    #[test]
+    fn files_written_from_the_shell_are_found_and_reads_are_not() {
+        let f = shell_written_files;
+        assert_eq!(f("mkdir -p docs && printf '%s\\n' 'x' > docs/note.md && cat docs/note.md"), ["docs/note.md"]);
+        assert_eq!(f("printf 'a\\n' >> README.md && tail -n 3 README.md"), ["README.md"]);
+        assert_eq!(f("echo hi | tee -a out.log"), ["out.log"]);
+        assert_eq!(f("sed -i '' 's/a/b/' src/x.rs"), ["src/x.rs"]);
+        assert_eq!(f("cargo test 2>&1 | tail -5 > /dev/null"), Vec::<String>::new());
+        assert_eq!(f("ls -la && git status && curl -s x"), Vec::<String>::new());
+    }
 
     #[test]
     fn test_timespan_digest_activity_and_achievements() {

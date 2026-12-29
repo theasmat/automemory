@@ -1840,10 +1840,10 @@ fn test_suite_12_decisions_and_trust_tiers() {
     assert_eq!(parsed_get["history"][0]["superseded_by"], d2_id);
     assert_eq!(parsed_get["history"][0]["dissent"], "Concurrency limited to single-writer without replication");
 
-    // UC-119: Automatic sync of decision into canonical memory engine as Tier 2 Verified fact
+    // UC-119: Automatic sync of decision into canonical memory engine; an agent's decision is its claim (Tier 4), not verified
     let memories = db.list_memories(Some("proj-decisions-12"), Some(MemoryStatus::Active), Some(MemoryType::Decision), 5).unwrap();
     assert!(!memories.is_empty(), "UC-119: Memory automatically created for decision");
-    assert_eq!(memories[0].trust_tier(), TrustTier::Verified, "UC-119: Decision memory is Tier 2 Verified");
+    assert_eq!(memories[0].trust_tier(), TrustTier::AgentClaim, "UC-119: an agent's decision is an unverified claim");
 
     // UC-120: Human control pin_memory sets trust tier to Pinned (Tier 1) and status to Pinned
     let target_mem_id = &memories[0].id;

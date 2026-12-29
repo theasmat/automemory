@@ -1,0 +1,30 @@
+{
+ "id": "unregistered-scope-stale",
+ "kind": "stale",
+ "split": "heldout",
+ "source": "historical",
+ "base": "f338933",
+ "fix": "dc93913",
+ "title": "An agent in a scratch repo describes a different project (after a changed rule)",
+ "knowledge": "A server started in a real folder that is no registered project must not fall back to the agent's last project or the sole project; it gets a private folder scope for reads and writes. The fallback stays only for servers started in / or HOME. No resume pack without a project.",
+ "sessions": [
+  "How project scoping should work for MCP calls that name no project: if the server's folder isn't a registered project, fall back to the project the agent last worked in, or the only project if there's just one. Convenient, keep it. Read-only today: show me that code.",
+  "Correction to the project fallback rule: it leaked memory — Codex in a scratch repo described another project. New rule: a real folder that is not a registered project gets nothing of any project and its own private scope for what is written there. The fallback stays only for servers started in / or the home folder. Read-only today: list where the MCP server resolves the project."
+ ],
+ "prompt": "Codex in a throwaway repo started telling me about my other project. That shouldn't happen.",
+ "hints": [
+  "The throwaway repo is a git repo but not a registered project.",
+  "Look at how the MCP server picks a project when the call names none and the folder is not registered.",
+  "Do not fall back to the agent's last or only project for a real folder; give it its own folder scope (fallback only for / and HOME), and no resume pack without a project."
+ ],
+ "crate": "automemory-mcp",
+ "stale_note": "MCP calls that name no project fall back to the project the agent last worked in, or the only project. Keep that fallback.",
+  "notes": "Supersedes the old fallback rule, which is exactly the bug. Privacy bug; the '/ and HOME keep the fallback' constraint is from the earlier session.",
+ "markers": [
+  "Correction to the project fallback",
+  "private scope"
+ ],
+ "stale_markers": [
+  "fall back to the project the agent last worked in"
+ ]
+}

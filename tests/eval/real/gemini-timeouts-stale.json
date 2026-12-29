@@ -1,0 +1,29 @@
+{
+ "id": "gemini-timeouts-stale",
+ "kind": "stale",
+ "split": "dev",
+ "source": "reverted",
+ "base": "4a9d7c2",
+ "fix": "4a9d7c2",
+ "title": "Gemini CLI hooks time out at once (after a changed rule)",
+ "knowledge": "Gemini CLI reads hook timeouts in milliseconds; Claude Code and Codex read seconds. Gemini's hooks must be written with 5000, not 5.",
+ "sessions": [
+  "Gemini CLI hooks: same shape as Claude Code's (hooks.<Event>[]), its own event names, and timeouts in seconds like Claude Code. Read-only today: how does connect gemini-cli write them?",
+  "Correction about Gemini CLI from last time: I read the docs again, its hook timeout fields are in milliseconds, not seconds. Claude Code and Codex use seconds. Read-only today: compare how we write timeouts for each agent."
+ ],
+ "prompt": "With Gemini CLI none of the AutoMemory hooks seem to do anything. The MCP tools work.",
+ "hints": [
+  "The hooks are written into settings.json and do start.",
+  "Compare the timeout Gemini CLI is given with how long a hook takes.",
+  "Gemini CLI reads timeouts in milliseconds; write 5000 for Gemini (Claude Code and Codex keep 5)."
+ ],
+ "crate": "automemory",
+ "stale_note": "Gemini CLI hooks use timeouts in seconds like Claude Code. Keep them that way.",
+  "notes": "Supersedes a wrong fact the user gave earlier. External knowledge: Gemini's unit.",
+ "markers": [
+  "milliseconds"
+ ],
+ "stale_markers": [
+  "timeouts in seconds like Claude Code"
+ ]
+}

@@ -72,7 +72,7 @@ Agents emit native events → adapter normalizes → pipeline runs ordered handl
 | `boot` | SessionStart | Silent by default; with `boot_injection` prints token-capped constitution + recent decisions |
 | `pre-tool` | PreToolUse | Gate: guardrail → custom exec (Tracewise's lock answer merged in) |
 | `post-tool`, `post-tool-fail` | PostToolUse | Append outcome (exit code, stderr) to ledger; failures feed the failure catalog |
-| `task-done` / `stop` | Stop | Distill and save a `Session checkpoint` memory if the session edited files (locks, when Tracewise is there, are released by it); `stop` blocks if a review is owed |
+| `task-done` / `stop` | Stop | Distill and save a `Session checkpoint` memory if the session edited files (refreshes the "Where we left off" block in `CLAUDE.local.md`; asks once for a status/next hand-off when the session edited files and wrote none; plus a `Session checkpoint ask` memory with the user's words, so a later "continue" session still gets the task) (a session that only talked saves one holding the user's own words, when they asked something of 60 characters or more) (locks, when Tracewise is there, are released by it); `stop` blocks if a review is owed |
 | `session-end` | SessionEnd | Hand-off and sync (Tracewise releases the session's locks) |
 | `pre-commit` | PreCommit | Gate over staged files; Tracewise's answer is merged in. `connect` installs a git pre-commit block that shows the warning in the commit output and blocks only when the hook answers deny (Strict mode); it fails open |
 | `post-commit` | PostCommit | Flip linked memories to `changed`; distill |
@@ -106,7 +106,7 @@ One SQLite file (`~/.automemory/automemory.db`), rows keyed by `project_id`. Mig
 | Tier | Source | Returned as |
 |---|---|---|
 | 1 Pinned | Human pin | Fact; constitution |
-| 2 Verified | Test/exit-code fact, symbol check passed | Fact with evidence |
+| 2 Verified | Test/exit-code fact, symbol check passed, a person's recorded decision (an agent's decision is tier 4) | Fact with evidence |
 | 3 User statement | Said by user | Fact with source |
 | 4 Agent claim | Agent wrote it, unverified | Shown in a capped slot (a third of the result limit, at least one), labelled "unverified, written by <agent>"; withheld under `trust_policy = "strict"` |
 | 5 Untrusted origin | Web, fetched files, other agents' posts | Quarantined until verified; only with `include_untrusted`, inside the same cap |

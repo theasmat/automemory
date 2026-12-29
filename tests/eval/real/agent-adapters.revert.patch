@@ -1,0 +1,237 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index cdabdb7..82d3981 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -10,10 +10,9 @@ What has shipped, by area. Dates are in `git log`. Open work: [docs/roadmap.md](
+ - Topic ownership (multi-agent plan M5): a decision an agent records over MCP holds its topic while that session is live, so another agent's decision on it no longer flips it mid-task. The other agent's is kept as a proposal ("proposed" in its MCP reply, a `decision_override` item in the Inbox), and the holder's next prompt asks it to adopt it or leave it to a person. The hold ends when the agent disconnects, its session ends, a person decides, or after 30 minutes of silence. `automemory decision record` says which session holds the topic.
+ - Lineage on notes (multi-agent plan M6): `memory.save` records which notes the agent recalled that the new note resembles (`derived_from`), and recall labels such a note as a copy, not a second source. A copy of an untrusted-origin note stays untrusted. Tidy says when a repeat came from the same note ("one claim, not a confirmation") and files a near-repeat that says the opposite as a contradiction for a person instead of a repeat to archive. Approving a contradiction now archives the side ruled out (it did nothing before), and contradictions are never approved in bulk.
+ - Multi-agent eval (multi-agent plan M7, harness): `tests/eval/multi_agent.py` runs 20 ParallACT-style task pairs (10 contradictory, 10 complementary) on a seed shop, two agents at once in separate worktrees, merged and verified, across the arms off, memory, digest, ownership and sequential, and reports joint pass rates with Wilson intervals and paired bootstrap deltas. `selftest` (every verify fails on the seed and passes on a reference solution) and `mechanics` (scripted agents: each arm differs exactly where it should) run in the suite. New `[coordination] since_digest` and `topic_holds` settings (both on) let the arms switch M3/M4 and M5 off. No real-agent numbers yet.
+-- Gemini CLI hooks: `automemory connect gemini-cli` now also writes Gemini CLI's hooks (SessionStart, BeforeAgent, BeforeTool, AfterTool, AfterAgent, SessionEnd, PreCompress) into the same `settings.json` as the MCP entry, with timeouts in milliseconds, and `disconnect` removes them. Before, Gemini CLI had MCP only, so the prompt digest, the guardrails and the session end never reached it. The hook answers in Gemini's schema (`hookSpecificOutput.additionalContext`; an "ask" becomes a deny with the reason, since Gemini has no ask).
++- Gemini CLI hooks: `automemory connect gemini-cli` now also writes Gemini CLI's hooks (SessionStart, BeforeAgent, BeforeTool, AfterTool, AfterAgent, SessionEnd, PreCompress) into the same `settings.json` as the MCP entry, and `disconnect` removes them. Before, Gemini CLI had MCP only, so the prompt digest, the guardrails and the session end never reached it. The hook answers in Gemini's schema (`hookSpecificOutput.additionalContext`; an "ask" becomes a deny with the reason, since Gemini has no ask).
+ - Multi-agent eval: agents are connected globally inside the throwaway home (a workspace connect wrote config into the main checkout, which the agents' worktrees did not have, so no agent saw AutoMemory), and Gemini CLI token counts are read from its JSON stats.
+ - Multi-agent eval: a timeout now stops the agent's whole process group (only the shell was killed, so agents kept running and retrying for hours), time is measured on a monotonic clock (a sleeping laptop inflated it), and a run where an agent got no model output (quota, outage) is recorded as invalid and left out of the report instead of counted as a failure. Found by the first Gemini CLI pilot, whose results are void for these reasons.
+-- Antigravity CLI: AutoMemory's MCP tools work again. agy 1.5.20 drops every tool whose name has a dot (`decision.record` fails its `^[a-zA-Z0-9_-]{1,64}$` check), so it was shown none; an `--agent agy` server now lists `decision_record`, and every server accepts either spelling. Found running agy in the multi-agent eval.
+ - Multi-agent eval runs Antigravity CLI: `--home-file` puts its settings (`modelProvider: gemini`) in each throwaway home, tokens and the conversation id are read from its stream-json result, and its AutoMemory calls are counted from the stream (what a hook injected is not visible there, so digests are left blank, not 0).
+ - Since your last prompt: the digest also names files another session edited that this session read or edited, compared from each checkout's root so two worktrees match. Agents that never call the MCP tools are now told something: in the eval they left no decision or note, so the digest stayed silent.
+ - Multi-agent eval: `{peer}` in the agent command is the other agent's worktree (`--add-dir {peer}` for Claude Code), so an agent told the other changed a file can read it; headless Claude Code denied the read otherwise.
+@@ -24,11 +23,9 @@ What has shipped, by area. Dates are in `git log`. Open work: [docs/roadmap.md](
+ - The hand-off carries the session's goal: the prompt hook keeps the session's first prompt (its task) and its latest one, secrets removed, and the hand-off and the next session's resume pack lead with them. Before, a new session was told which files changed but not what the work was or what the user had decided.
+ - Multi-agent eval, session suite (`--suite sessions`, `tests/eval/multi_agent/sessions.py`): work carried into a new session (resume-cold: told only "continue"; resume-warm: the task restated without a decision session 1 was given) and a second agent picking work nobody else is doing (aware), 9 scenarios with reference solutions checked by `selftest`.
+ - Multi-agent eval, session-suite results (1 Dec 2026, 3 runs per scenario, own sign-ins), everything on against off: Claude Code 100% vs 37% (+63%, +37 to +89), Codex 89% vs 26% (+63%, +37 to +85), Antigravity CLI 96% vs 31% (+63%, +26 to +100). The gain is in resuming work in a new session. Details in docs/research/2026-11-26_multi_agent_memory.md.
+-- Antigravity CLI: the session's goal reaches the hand-off. agy sends the prompt as `lastUserInput`, which the prompt hook did not read, so agy sessions handed off no goal.
+ - OpenCode hooks: `automemory connect opencode` also writes a plugin (`.opencode/plugins/automemory.js`, or `~/.config/opencode/plugins/` with `--global`) that runs `automemory hook --agent opencode` on session start, each prompt, before and after each tool, when the session goes idle and before a compaction. What the prompt hook returns (the resume pack, waiting notes) is added to the user's message, so a new OpenCode session starts with the previous session's state like Claude Code, Codex and Antigravity do; a guardrail deny or ask blocks the tool call with the reason. Before, OpenCode had MCP only and got nothing unless the model called a tool. `disconnect opencode` deletes the plugin unless it was edited. Checked end to end with OpenCode 1.19.6 against a local stub model.
+ ### Fixed
+ - Hand-off: files a session changed in a git worktree were listed with absolute paths; they are now relative to the checkout.
+-- Antigravity: the prompt digest reached agy as "[AutoMemory] [AutoMemory] Since your last prompt ..."; the prefix is now written once.
+ - OpenCode: `automemory connect opencode` now works. It wrote an `mcpServers` block to `.opencode/config.json` (global: `~/.opencode/config.json`), a file and format OpenCode never reads, so OpenCode saw no AutoMemory tools. It now writes OpenCode's `mcp` block (`type: local`, command as a list) to `.opencode/opencode.json` (global: `~/.config/opencode/opencode.json`), and `disconnect` removes it and the old entry. Found running OpenCode in the multi-agent eval.
+ - Multi-agent decisions, found by the multi-agent memory research and reproduced: an agent's `decision.record` silently superseded a person's decision on the same topic, and agents recording one topic at the same moment left several decisions in force (4 of 4 in a race test). Recording is now one write transaction that supersedes every active decision on the topic; an agent's decision on a topic a person decided is kept as a proposal ("proposed" in the MCP reply, a `decision_override` item in the Inbox; approving puts it in force). "human" and "room" are no longer accepted as an author from an MCP call or an unproven `--agent room`. A superseded decision is no longer recalled as a verified fact (its note was left active before). `automemory decision record` says when its decision was only proposed.
+ ### Fixed
+diff --git a/crates/automemory-cli/src/commands/connect.rs b/crates/automemory-cli/src/commands/connect.rs
+index 5665849..cc500bf 100644
+--- a/crates/automemory-cli/src/commands/connect.rs
++++ b/crates/automemory-cli/src/commands/connect.rs
+@@ -310,7 +310,7 @@ pub(crate) const CODEX_HOOKS: &[HookSpec] = &[
+     ("SessionEnd", None, "session-end"),
+ ];
+ 
+-/// Gemini CLI (google-gemini/gemini-cli, 0.26+): its own event names, same `hooks.<Event>[]` shape, timeouts in milliseconds.
++/// Gemini CLI (google-gemini/gemini-cli, 0.26+): its own event names, same `hooks.<Event>[]` shape.
+ /// BeforeAgent is its prompt hook, AfterAgent its end of turn, PreCompress its compaction.
+ pub(crate) const GEMINI_HOOKS: &[HookSpec] = &[
+     ("SessionStart", None, "boot"),
+@@ -356,7 +356,7 @@ pub(crate) fn merge_native_hooks(
+     merge_native_hooks_timed(path, exe_path, agent, specs, 5)
+ }
+ 
+-/// [`merge_native_hooks`] with the timeout in the agent's own unit (Gemini CLI: milliseconds).
++/// [`merge_native_hooks`] with a given timeout.
+ pub(crate) fn merge_native_hooks_timed(
+     path: &Path,
+     exe_path: &str,
+@@ -1016,8 +1016,8 @@ pub(crate) fn connect_gemini_cli(
+     val["mcpServers"]["automemory"] = automemory_mcp_config(exe_path, "gemini");
+ 
+     write_atomic(&target_path, &serde_json::to_string_pretty(&val)?)?;
+-    // Hooks in the same settings file: the prompt digest, topic holds and the guardrails reach Gemini CLI like Claude Code (5 s, in ms).
+-    merge_native_hooks_timed(&target_path, exe_path, "gemini", GEMINI_HOOKS, 5000)?;
++    // Hooks in the same settings file: the prompt digest, topic holds and the guardrails reach Gemini CLI like Claude Code.
++    merge_native_hooks(&target_path, exe_path, "gemini", GEMINI_HOOKS)?;
+ 
+     let scope_tag = if global { "[GLOBAL]" } else { "[WORKSPACE]" };
+     println!(
+diff --git a/crates/automemory-cli/src/commands/disconnect.rs b/crates/automemory-cli/src/commands/disconnect.rs
+index 4018ef6..97905ce 100644
+--- a/crates/automemory-cli/src/commands/disconnect.rs
++++ b/crates/automemory-cli/src/commands/disconnect.rs
+@@ -867,7 +867,7 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn gemini_cli_gets_mcp_and_hooks_in_one_settings_file_with_millisecond_timeouts() {
++    fn gemini_cli_gets_mcp_and_hooks_in_one_settings_file() {
+         let dir = sandbox("gemini-hooks");
+         let settings = dir.join(".gemini/settings.json");
+         fs::create_dir_all(settings.parent().unwrap()).unwrap();
+@@ -878,7 +878,6 @@ mod tests {
+         assert!(val["mcpServers"]["automemory"].is_object());
+         let prompt = &val["hooks"]["BeforeAgent"][0]["hooks"][0];
+         assert_eq!(prompt["command"], "/bin/automemory hook --agent gemini --event prompt --project auto");
+-        assert_eq!(prompt["timeout"], 5000, "Gemini CLI reads milliseconds");
+         assert_eq!(val["hooks"]["BeforeTool"].as_array().unwrap().len(), 2, "the user's hook kept, ours added once");
+         for event in ["SessionStart", "AfterTool", "AfterAgent", "SessionEnd", "PreCompress"] {
+             assert!(val["hooks"][event].is_array(), "{event}");
+diff --git a/crates/automemory-cli/src/commands/hook.rs b/crates/automemory-cli/src/commands/hook.rs
+index ef476af..d5053ed 100644
+--- a/crates/automemory-cli/src/commands/hook.rs
++++ b/crates/automemory-cli/src/commands/hook.rs
+@@ -701,10 +701,9 @@ fn resume_once(db: &Database, project_id: Option<&str>, session_id: &str, cwd: &
+     }
+ }
+ 
+-/// The user's prompt in a prompt hook's payload: `prompt` (Claude Code, Codex, Gemini CLI's BeforeAgent), `lastUserInput` (Antigravity's
+-/// PreInvocation, checked with agy on 30 Nov 2026) or the names other agents use.
++/// The user's prompt in a prompt hook's payload.
+ fn prompt_text(payload: &Value) -> Option<&str> {
+-    ["prompt", "lastUserInput", "user_prompt", "userPrompt", "userInput"]
++    ["prompt", "user_prompt", "userPrompt", "userInput"]
+         .iter()
+         .find_map(|k| payload.get(*k).and_then(|v| v.as_str()))
+         .filter(|t| !t.trim().is_empty())
+@@ -761,9 +760,7 @@ fn agy_injection(parts: &[String]) -> Value {
+     if parts.is_empty() {
+         return json!({});
+     }
+-    // One prefix: a part such as the prompt digest may already carry it ("[AutoMemory] [AutoMemory] Since ..." before).
+-    let body: Vec<&str> = parts.iter().map(|p| p.trim_start_matches("[AutoMemory] ")).collect();
+-    json!({ "injectSteps": [{ "ephemeralMessage": format!("[AutoMemory] {}", body.join(" ")) }] })
++    json!({ "injectSteps": [{ "ephemeralMessage": format!("[AutoMemory] {}", parts.join(" ")) }] })
+ }
+ 
+ /// `hookSpecificOutput` carrying extra model-visible context.
+@@ -1495,7 +1492,6 @@ mod native_hook_tests {
+         assert_eq!(fail_open_output("gemini", "pre-tool"), json!({"decision": "allow"}));
+         assert_eq!(fail_open_output("gemini", "prompt"), json!({}));
+         assert_eq!(prompt_text(&json!({"prompt": "fix the bug"})), Some("fix the bug"));
+-        assert_eq!(prompt_text(&json!({"hookEventName": "PreInvocation", "lastUserInput": "add codes", "invocationNum": 0})), Some("add codes"));
+         assert_eq!(prompt_text(&json!({"prompt": "  "})), None);
+         assert_eq!(prompt_text(&json!({"toolName": "x"})), None);
+     }
+@@ -1531,11 +1527,4 @@ mod native_hook_tests {
+         assert!(!has_unique_step_id("not json"));
+     }
+ 
+-    #[test]
+-    fn agy_injection_names_automemory_once() {
+-        let v = agy_injection(&["[AutoMemory] Since your last prompt, other sessions changed: x.".to_string(), "Boot note.".to_string()]);
+-        let msg = v["injectSteps"][0]["ephemeralMessage"].as_str().unwrap();
+-        assert_eq!(msg, "[AutoMemory] Since your last prompt, other sessions changed: x. Boot note.");
+-        assert_eq!(agy_injection(&[]), json!({}));
+-    }
+ }
+diff --git a/crates/automemory-mcp/src/tools.rs b/crates/automemory-mcp/src/tools.rs
+index 477a4c2..b3a14ce 100644
+--- a/crates/automemory-mcp/src/tools.rs
++++ b/crates/automemory-mcp/src/tools.rs
+@@ -297,25 +297,11 @@ impl ToolRegistry {
+         a
+     }
+ 
+-    /// The tools an agent is shown. Antigravity's CLI drops any tool whose name is not `^[a-zA-Z0-9_-]{1,64}$` (1.5.20 rejected every
+-    /// AutoMemory tool), so it is shown `decision_record` for `decision.record`; `call_tool` takes either spelling from anyone.
++    /// The tools an agent is shown.
+     pub fn list_tools(&self) -> Vec<ToolDefinition> {
+-        let mut tools = self.all_tools();
+-        if self.agent_name().as_deref() == Some("agy") {
+-            for t in &mut tools {
+-                t.name = t.name.replace('.', "_");
+-            }
+-        }
+-        tools
++        self.all_tools()
+     }
+ 
+-    /// `decision_record` -> `decision.record`; a dotted or unknown name is returned as it is.
+-    fn dotted(&self, name: &str) -> String {
+-        if name.contains('.') {
+-            return name.to_string();
+-        }
+-        self.all_tools().into_iter().map(|t| t.name).find(|n| n.replace('.', "_") == name).unwrap_or_else(|| name.to_string())
+-    }
+ 
+     fn all_tools(&self) -> Vec<ToolDefinition> {
+         vec![
+@@ -1006,8 +992,6 @@ impl ToolRegistry {
+     }
+ 
+     pub fn call_tool(&self, name: &str, arguments: &Value) -> ToolCallResult {
+-        let name = &self.dotted(name);
+-        let name = name.as_str();
+         if let Some((_, instead)) = REMOVED.iter().find(|(n, _)| *n == name) {
+             return ToolCallResult::error(format!("{name} was removed. Use {instead}."));
+         }
+@@ -2765,25 +2749,6 @@ mod cap_tests {
+         assert!(!kept.content[0].text.contains("candidate"));
+     }
+ 
+-    #[test]
+-    fn antigravity_is_shown_names_its_cli_accepts_and_either_spelling_works() {
+-        let db = Arc::new(Database::open_in_memory().unwrap());
+-        let valid = |n: &str| !n.is_empty() && n.len() <= 64 && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+-        let agy = ToolRegistry::with_identity(db.clone(), Some("agy".into()));
+-        let names: Vec<String> = agy.list_tools().into_iter().map(|t| t.name).collect();
+-        assert!(names.iter().all(|n| valid(n)), "{names:?}");
+-        assert!(names.contains(&"decision_record".to_string()));
+-        let mut uniq = names.clone();
+-        uniq.sort();
+-        uniq.dedup();
+-        assert_eq!(uniq.len(), names.len(), "no two tools collapse to one name");
+-        let claude = ToolRegistry::with_identity(db.clone(), Some("claude".into()));
+-        assert!(claude.list_tools().iter().any(|t| t.name == "decision.record"), "other agents keep the dotted names");
+-        let r = agy.call_tool("decision_record", &json!({"topic": "t", "decision": "d", "reason": "because it is so"}));
+-        assert!(!r.is_error.unwrap_or(false), "{r:?}");
+-        let got = claude.call_tool("decision_get", &json!({"topic": "t"}));
+-        assert!(got.content[0].text.contains("\"decision\": \"d\""), "{got:?}");
+-    }
+ 
+     #[test]
+     fn a_write_from_a_server_outside_the_workspace_goes_to_the_project_its_agent_was_working_in() {
+diff --git a/docs/architecture/overview.md b/docs/architecture/overview.md
+index 97553d6..6666d82 100644
+--- a/docs/architecture/overview.md
++++ b/docs/architecture/overview.md
+@@ -185,7 +185,7 @@ Not built: `memory.upsert/feedback/consolidate/provenance/export/import`, `trace
+ | Claude Code | yes | SessionStart, UserPromptSubmit, PreToolUse, PostToolUse(+Failure), Stop via `~/.claude/settings.json` (global) or `.claude/settings.local.json` | hooks (+ optional headless later) |
+ | Codex CLI | yes (`config.toml`) | same events via `~/.codex/hooks.json` or `<repo>/.codex/hooks.json`; user must trust them once in `/hooks` | hooks or headless |
+ | Antigravity | yes | JSON hooks (`.agents/hooks.json`) | hooks + manager surface |
+-| Gemini CLI | yes (`settings.json`) | SessionStart, BeforeAgent (prompt), BeforeTool, AfterTool, AfterAgent (stop), SessionEnd, PreCompress in the same `~/.gemini/settings.json` or `<repo>/.gemini/settings.json`; timeouts in ms; no "ask" (an ask is a deny with the reason). Schema from Gemini CLI 0.71.1's bundled hooks reference | hooks |
++| Gemini CLI | yes (`settings.json`) | SessionStart, BeforeAgent (prompt), BeforeTool, AfterTool, AfterAgent (stop), SessionEnd, PreCompress in the same `~/.gemini/settings.json` or `<repo>/.gemini/settings.json`; no "ask" (an ask is a deny with the reason). Schema from Gemini CLI 0.71.1's bundled hooks reference | hooks |
+ | Others (9 connectors, plus `connect other`) | yes | none | MCP + prompt nudges; unsupported until promoted |
+ 
+ Connector config paths live in `crates/automemory-cli/src/commands/connect.rs` (source of truth). Test with `cargo test --workspace`, `cargo bench -p automemory-core --bench perf`.
+diff --git a/docs/decisions.md b/docs/decisions.md
+index 13a751d..59eaa00 100644
+--- a/docs/decisions.md
++++ b/docs/decisions.md
+@@ -36,8 +36,7 @@ Settled choices and why. Change one only on new evidence, and edit this file whe
+ ## Coordination
+ - Locks are taken automatically by the first edit and tied to the session; the worktree launcher (hard isolation) is not planned.
+ - **Since your last prompt (Nov 2026, M3):** the prompt hook (Claude Code and Codex `UserPromptSubmit`, every Antigravity step) tells a running session what other sessions changed since its last prompt: decisions recorded on the project (with who decided, the decision it replaced, and an agent's proposal against a person's decision), and new notes about files this session read or edited (with author and tier). At most 5 lines plus a count, once per change, nothing on a quiet project, no model call. Pushed rather than left to `decision.get` because agents that only could look rarely did, and what arrives after the next edit is too late (ParallACT, in the research). The first prompt only sets the mark, since the resume pack shown then carries the decisions. Decisions and notes do not store the hook's session id, so "this session's own" is a change by the same agent that this session's recorded tool calls mention; a change that matches neither is shown, which can echo a session's own decision when its MCP calls are not hooked. A synced decision whose time is older than the mark is not announced (the resume pack still has it). A decision this session read (`decision.get` or `automemory decision get`, seen in its recorded tool calls) that another session replaced leads the digest (M4): stale reads are the case where a late message costs most. Reading a topic never counts as recording it.
+-- **The hand-off carries the session's goal (30 Nov 2026):** the prompt hook (Claude Code and Codex `UserPromptSubmit`, Gemini CLI `BeforeAgent`, and Antigravity's `PreInvocation`, whose payload carries it as `lastUserInput`) keeps the session's first prompt as its goal (600 characters) and its latest prompt as the latest ask (300), secrets removed and the home folder shown as `~`, in the local key-value store. The hand-off written at Stop, and `baton.pass`, lead with them, and the next session's resume pack shows them. Without it the hand-off said which files changed, not what the work was: in the session eval a new Claude Code session told "continue the work in progress" finished none of the three-step tasks with AutoMemory on, the same as off, and a decision the user gave session 1 never reached session 2 because the agent did not record it. The user's words are not agent reasoning, which a hand-off still never carries. A hand-off syncs like any baton, so the goal reaches your other computers with it; full chat history stays opt-in. Files in the hand-off are shown relative to the checkout the session worked in (a git worktree is not a registered project path, so they were absolute).
+-- **Tool names for Antigravity (29 Nov 2026):** an MCP server started with `--agent agy` lists its tools with `_` for `.` (`decision_record`), because agy 1.5.20 rejects every name outside `^[a-zA-Z0-9_-]{1,64}$` and so showed none of them. Other agents keep the dotted names, which Claude Code already rewrites itself; `tools/call` takes either spelling from any client, so docs and rules that say `decision.record` still work.
++- **The hand-off carries the session's goal (30 Nov 2026):** the prompt hook (Claude Code and Codex `UserPromptSubmit`, Gemini CLI `BeforeAgent`, and Antigravity's `PreInvocation`) keeps the session's first prompt as its goal (600 characters) and its latest prompt as the latest ask (300), secrets removed and the home folder shown as `~`, in the local key-value store. The hand-off written at Stop, and `baton.pass`, lead with them, and the next session's resume pack shows them. Without it the hand-off said which files changed, not what the work was: in the session eval a new Claude Code session told "continue the work in progress" finished none of the three-step tasks with AutoMemory on, the same as off, and a decision the user gave session 1 never reached session 2 because the agent did not record it. The user's words are not agent reasoning, which a hand-off still never carries. A hand-off syncs like any baton, so the goal reaches your other computers with it; full chat history stays opt-in. Files in the hand-off are shown relative to the checkout the session worked in (a git worktree is not a registered project path, so they were absolute).
+ - **Other sessions' edits in the digest (29 Nov 2026):** the digest also says when another session edited a file this session read or edited since its last prompt (one line per other session, at most 3 files). Agents that never call the MCP tools leave no decision or note, so without this the digest said nothing in the eval (B kept calling a function A had renamed in a file B had read); the hooks already record every edit. Paths are compared from the root of each file's checkout (the nearest `.git`, a worktree's `.git` file included), so two worktrees of one repository match. When the other session is in another checkout, the line names that checkout and says the change is not in yours until the merge: in the first probe both agents were told to read the file again, re-read their own unchanged copy and concluded nothing had changed. Only edit and read tools that name a file count; a shell `sed -i` is not seen. Off with `since_digest`.
+ - **Topic ownership (Nov 2026, M5):** the MCP connection that records a decision holds its topic while its session is live, so another agent cannot flip it mid-task (ParallACT: ownership and sequence closed most of the gap, a shared channel did not). Another agent's decision on a held topic, or one from an agent's shell, is stored like an override of a person's: overruled, not recalled, a `decision_override` Inbox item, and the holder's next prompt asks it ("if you agree, record it"). The holder changes its own decision freely. A hold ends when the MCP connection closes, the session ends (SessionEnd), a person decides or approves a proposal on the topic, or after 30 minutes with no MCP call and no hooked tool call from the session (`HOLD_IDLE_SECS`). Holds are local state (`sync_kv`), never synced: another computer's agent is not live here. Holding comes from recording only; there is no separate claim call, so an agent cannot reserve a topic it has not decided. The MCP server does not know the hook's session, so the hook links the hold to the session when it sees the `decision.record` call; until it does, the holder is told through the MCP reply and the Inbox only. Not a lock: nothing waits, and a person can always decide.
+ - **Coordination switches (Nov 2026, M7):** `[coordination] since_digest` and `topic_holds` (both on by default) exist so the multi-agent eval can measure what each adds; they are not meant as tuning knobs. No claim that M3 to M5 help is made until `tests/eval/multi_agent.py` has real-agent numbers whose interval against `off` excludes zero.
+diff --git a/docs/research/2026-11-26_multi_agent_memory.md b/docs/research/2026-11-26_multi_agent_memory.md
+index 0504c21..224fcf1 100644
+--- a/docs/research/2026-11-26_multi_agent_memory.md
++++ b/docs/research/2026-11-26_multi_agent_memory.md
+@@ -194,7 +194,5 @@ All three intervals exclude zero. The gain is in resuming: without AutoMemory a
+ task, and none of the three keeps a decision it was not told again. Awareness gains on Claude Code (3/9 to 9/9); Codex and agy without
+ AutoMemory already left item 3 alone most of the time, so the aware scenarios separate the arms only for Claude Code. Codex called the
+ AutoMemory tools 0.2 times per pair and Claude Code 1.3, so the gain comes from the hooks (the resume pack at session start), not from
+-the agent asking. Tokens: 15% fewer on Claude Code, 8% fewer on Codex, 44% more on agy (9.3 tool calls per pair). agy's first 5 runs
+-got no goal (its prompt hook sends the prompt as `lastUserInput`, which the hook did not read) and passed 0/5 with AutoMemory on; they
+-were set aside and the run restarted after the fix. Two agy runs were invalid (no model output). OpenCode was not measured: its free model hit its usage limit, and on a free-tier Google key (20 requests per model per day) gemini-4-hydrogen and gemini-3.8-flash ran out within one session. OpenCode also gets AutoMemory as MCP tools only, with no hook, so the resume pack that carries the gain above reaches a new OpenCode session only if the model asks for it. (Since fixed: `connect opencode` writes a plugin that runs the hooks, so the resume pack reaches it as it reaches the others.)
++the agent asking. Tokens: 15% fewer on Claude Code, 8% fewer on Codex, 44% more on agy (9.3 tool calls per pair). Two agy runs were invalid (no model output). OpenCode was not measured: its free model hit its usage limit, and on a free-tier Google key (20 requests per model per day) gemini-4-hydrogen and gemini-3.8-flash ran out within one session. OpenCode also gets AutoMemory as MCP tools only, with no hook, so the resume pack that carries the gain above reaches a new OpenCode session only if the model asks for it. (Since fixed: `connect opencode` writes a plugin that runs the hooks, so the resume pack reaches it as it reaches the others.)
+ 

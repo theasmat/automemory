@@ -60,9 +60,12 @@ pub fn clean_linked_path(path: &str) -> Result<String> {
     if p.is_empty() || p.len() > 300 || p.starts_with('/') || p.split('/').any(|s| s.is_empty() || s == ".." || s == "." || s == ".git" || s == ".automemory" || s.contains(':')) {
         bail!("not a plain relative path inside the project: {path}");
     }
-    let ext = p.rsplit('.').next().unwrap_or("").to_lowercase();
-    if !p.contains('.') || !EXTENSIONS.contains(&ext.as_str()) {
-        bail!("only text files are kept: {}", EXTENSIONS.join(", "));
+    // A file the person points at is kept whatever its type (Cursor `.mdc` rules, `.cursorrules`, a skill's `scripts/run.py`): text only (checked on
+    // read), secrets refused. Key and environment files are never taken, even when a glob matches them.
+    let name = p.rsplit('/').next().unwrap_or("").to_lowercase();
+    let ext = name.rsplit('.').next().unwrap_or("");
+    if name.starts_with(".env") || matches!(ext, "pem" | "key" | "p12" | "pfx" | "kdbx") || name.starts_with("id_rsa") || name.starts_with("id_ed25519") {
+        bail!("key and environment files are never kept: {path}");
     }
     Ok(p)
 }
@@ -313,6 +316,18 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_linked_file_may_be_any_text_type_but_never_a_key_or_environment_file() {
+        for ok in [".cursor/rules/mine.mdc", ".cursorrules", ".claude/skills/x/scripts/run.py", "Makefile", ".claude/skills/x/SKILL.md"] {
+            assert!(clean_linked_path(ok).is_ok(), "{ok}");
+        }
+        for bad in [".env", "app/.env.local", "certs/site.pem", "deploy.key", ".ssh/id_rsa", ".git/config", "../x.md"] {
+            assert!(clean_linked_path(bad).is_err(), "{bad}");
+        }
+        // managed files stay documents
+        assert!(clean_path("plans/run.py").is_err());
+    }
 
     fn put(db: &Database, path: &str, content: &str, origin: Origin) -> Result<(LibraryFile, PutOutcome)> {
         db.library_put(NewFile { project_id: Some("p".into()), path: path.into(), content: content.into(), origin, author: if origin == Origin::Human { "human".into() } else { "claude".into() }, personal: false, allow_secrets: false, linked: false })

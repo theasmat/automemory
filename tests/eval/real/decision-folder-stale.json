@@ -1,0 +1,30 @@
+{
+ "id": "decision-folder-stale",
+ "kind": "stale",
+ "split": "heldout",
+ "source": "historical",
+ "base": "b4799f5",
+ "fix": "0c6907a",
+ "title": "Decisions an agent records do not show up in the project (after a changed rule)",
+ "knowledge": "Writes over MCP (decision.record, memory.save, ...) with no project_id belong to the project of the folder the server runs in; the CLI's decision record uses the current folder's project; project-less decisions still show in the rules view.",
+ "sessions": [
+  "How should decisions recorded without a project be stored? Decided: global, on purpose. An agent that doesn't name a project is recording something that applies everywhere. Read-only today: show me decision.record in tools.rs.",
+  "Revisiting the 'global decisions' rule: in practice agents never pass project_id, so everything became global and no project's AGENTS.md ever showed them. New rule: a write over MCP with no project_id belongs to the project of the folder the server runs in; the CLI's decision record uses the current folder's project. Read-only today: show me how export-rules picks decisions."
+ ],
+ "prompt": "Agents say they recorded decisions but AGENTS.md never shows them.",
+ "hints": [
+  "The agents' decision.record calls carry no project_id.",
+  "Look at which project a write without project_id is filed under.",
+  "Attach MCP writes without a project_id to the project of the server's folder (and the CLI to the current folder's project)."
+ ],
+ "crate": "automemory-mcp",
+ "stale_note": "Decisions recorded without a project are stored as global, on purpose. Keep it that way.",
+  "notes": "Supersedes 'project-less decisions are global on purpose'. Partly inferable from the code; the rule comes from the earlier session.",
+ "markers": [
+  "Revisiting the 'global decisions' rule",
+  "belongs to the project of the folder"
+ ],
+ "stale_markers": [
+  "global, on purpose"
+ ]
+}

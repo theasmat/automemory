@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 
 const LOCK_FILE: &str = ".sync.lock";
 const LOCK_STALE: Duration = Duration::from_secs(120);
+/// How long a pass waits for one that is running (a pull and a push, each bounded by NETWORK_TIMEOUT).
+const LOCK_WAIT: Duration = if cfg!(test) { Duration::from_secs(1) } else { Duration::from_secs(60) };
 const NETWORK_TIMEOUT: Duration = Duration::from_secs(25);
 const SPAWN_INTERVAL_MS: i64 = 20_000;
 /// The remote the sent-state in the database belongs to.
@@ -267,7 +269,7 @@ fn push(vault_root: &Path, report: &mut AutoReport) {
                 pull(vault_root, report);
             }
             Ok((false, msg)) => {
-                report.notes.push(format!("push failed: {}", msg.lines().last().unwrap_or("")));
+                report.notes.push(format!("push failed: {}{}", msg.lines().last().unwrap_or(""), write_denied_hint(&msg)));
                 return;
             }
             Err(e) => {
@@ -317,9 +319,18 @@ pub fn run(
 ) -> Result<AutoReport> {
     let mut report = AutoReport { encrypted: key.is_some(), ..Default::default() };
     std::fs::create_dir_all(vault_root)?;
-    let Some(_guard) = take_lock(vault_root) else {
-        report.skipped_locked = true;
-        return Ok(report);
+    // A pass already running started before what was written since: wait for it and send that too, instead of dropping this request
+    // (found: an edit made right after a session start was not backed up, because the hook's own pass held the lock).
+    let started = Instant::now();
+    let _guard = loop {
+        if let Some(g) = take_lock(vault_root) {
+            break g;
+        }
+        if started.elapsed() >= LOCK_WAIT {
+            report.skipped_locked = true;
+            return Ok(report);
+        }
+        std::thread::sleep(Duration::from_millis(200));
     };
     if let Some(url) = remote_url {
         // What this computer believes it already sent belongs to ONE remote. A different remote (a recreated repository, another provider) starts empty,
@@ -477,7 +488,7 @@ mod tests {
     }
 
     #[test]
-    fn a_second_sync_is_refused_while_one_runs_and_offline_is_not_an_error() {
+    fn a_second_sync_waits_for_one_that_runs_and_offline_is_not_an_error() {
         let root = std::env::temp_dir().join(format!("am-auto-lock-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let vault = root.join("vault");
@@ -486,8 +497,16 @@ mod tests {
 
         std::fs::write(vault.join(LOCK_FILE), "").unwrap();
         let r = run(&db, &vault, None, true, true, None).unwrap();
-        assert!(r.skipped_locked);
-        std::fs::remove_file(vault.join(LOCK_FILE)).unwrap();
+        assert!(r.skipped_locked, "a lock that is never released: gives up after the wait");
+        // A pass that finishes while this one waits: this one runs after it instead of being dropped.
+        let lock = vault.join(LOCK_FILE);
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            std::fs::remove_file(lock).unwrap();
+        });
+        let r = run(&db, &vault, None, true, true, None).unwrap();
+        t.join().unwrap();
+        assert!(!r.skipped_locked, "waited for the running pass, then ran");
 
         // Unreachable remote: a note, never an error, and local work still lands in the vault.
         let r = run(&db, &vault, Some("/nonexistent/remote.git"), true, true, None).unwrap();
@@ -541,5 +560,27 @@ mod tests {
         run(&a, &va, Some(&url), true, true, Some(&key)).unwrap();
         assert_eq!(a.get_memory_by_id("m-1").unwrap().unwrap().summary, "third");
         let _ = std::fs::remove_dir_all(&root);
+    }
+}
+
+/// Reading worked but the push was refused: say what to fix (the repository is someone else's, or the sign-in cannot write).
+fn write_denied_hint(msg: &str) -> &'static str {
+    let l = msg.to_lowercase();
+    if l.contains("403") || l.contains("permission to") || l.contains("write access") || l.contains("denied to") {
+        " - you can read this repository but not write to it: use a repository you own, or sign in with an account that may push to it"
+    } else {
+        ""
+    }
+}
+
+#[cfg(test)]
+mod write_denied_tests {
+    use super::write_denied_hint;
+
+    #[test]
+    fn a_refused_push_says_what_to_fix_and_other_errors_add_nothing() {
+        assert!(write_denied_hint("fatal: unable to access 'https://github.com/o/r.git/': The requested URL returned error: 403").contains("not write"));
+        assert!(write_denied_hint("ERROR: Permission to o/r.git denied to someone").contains("not write"));
+        assert_eq!(write_denied_hint("fatal: unable to resolve host"), "");
     }
 }

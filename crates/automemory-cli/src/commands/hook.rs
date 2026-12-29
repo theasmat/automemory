@@ -190,7 +190,7 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
         spawn_background_sync(&db);
         if agy_style(agent) {
             if let Some(t) = prompt_text(&raw_payload) {
-                automemory_core::baton::remember_prompt(&db, &session_id, t, &home_dir());
+                keep_prompt(&db, &session_id, t);
             }
             let mut parts = db.drain_notes(&session_id);
             if global_cfg.coordination.since_digest {
@@ -248,7 +248,7 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
         spawn_background_sync(&db);
         // The session's goal for whoever continues it: its first prompt, and its latest one (scrubbed, local until a hand-off).
         if let Some(t) = prompt_text(&raw_payload) {
-            automemory_core::baton::remember_prompt(&db, &session_id, t, &home_dir());
+            keep_prompt(&db, &session_id, t);
         }
         let mut parts: Vec<String> = [
             resume_once(&db, effective_project_id, &session_id, &dir_of(&project_ref.root_path)),
@@ -454,6 +454,8 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
         run_post_tool_distillation(&db, &session_id);
         if canonical == Some(CanonicalEvent::Stop) {
             save_session_checkpoint(&db, &session_id, effective_project_id, &root_dir());
+            // Where the work stands, in the file the next Claude Code session reads before any hook runs.
+            super::rules_export::refresh_work(&db, effective_project_id, Path::new(&project_root));
         }
     }
 
@@ -475,7 +477,7 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
             .as_ref()
             .filter(|a| a.decision == automemory_core::companion::Decision::Deny)
             .and_then(|a| a.reason.clone());
-        let owed = match (pending_work_nudge(&db, effective_project_id, &session_id), companion_owed) {
+        let owed = match (pending_work_nudge(&db, effective_project_id, &session_id).or_else(|| handoff_nudge(&db, effective_project_id, &session_id)), companion_owed) {
             (Some(a), Some(b)) => Some(format!("{a} {b}")),
             (a, b) => a.or(b),
         };
@@ -836,6 +838,26 @@ fn pending_work_nudge(db: &Database, project_id: Option<&str>, session_id: &str)
     }
 }
 
+/// A session that changed files and left no status or next step on the brief owes the next session its hand-off. The agent knows what is done
+/// and what is left; the checkpoint only knows which files changed. Asked once per session (the reminder is not repeated), so it never traps a Stop.
+fn handoff_nudge(db: &Database, project_id: Option<&str>, session_id: &str) -> Option<String> {
+    use automemory_core::continuity::ItemKind;
+    if session_id == "unknown-session" || project_id.is_none_or(|p| p.starts_with("folder:")) || std::env::var("AUTOMEMORY_HANDOFF_NUDGE").is_ok_and(|v| v == "0") {
+        return None;
+    }
+    let digest = automemory_core::extraction::TimeSpanDigestEngine::new(db).generate_session_digest(session_id).ok()?;
+    if digest.metrics.edits_count == 0 {
+        return None;
+    }
+    let written = db.brief_list(project_id, false).unwrap_or_default().iter().any(|i| {
+        i.session.as_deref() == Some(session_id) && i.author != "checkpoint" && matches!(i.kind, ItemKind::Status | ItemKind::Next)
+    });
+    if written {
+        return None;
+    }
+    Some("Before you stop, leave the hand-off for the next session: call continuity.brief with action add and items of kind status (what is done), next (what is left) and constraint (any rule the user gave that still applies), one short sentence each.".to_string())
+}
+
 /// Staged (to-be-committed) files for PreCommit checks.
 fn staged_files(root_path: &str) -> Vec<String> {
     git_files(root_path, &["diff", "--cached", "--name-only"])
@@ -919,15 +941,40 @@ fn run_post_tool_distillation(db: &Database, session_id: &str) {
     let _ = segmenter.process_and_distill_session_with(&distiller, session_id);
 }
 
+/// Keeps what the user asked, and makes it readable by the next session at once: a session that is killed, crashes or hits a usage
+/// limit never reaches Stop. Stop writes over the same row.
+fn keep_prompt(db: &Database, session_id: &str, text: &str) {
+    automemory_core::baton::remember_prompt(db, session_id, text, &home_dir());
+    let Some(asked) = automemory_core::resume::asked_edited_text(db, session_id) else { return };
+    let engine = automemory_core::extraction::TimeSpanDigestEngine::new(db);
+    let Ok(digest) = engine.generate_session_digest(session_id) else { return };
+    if let Ok(mut mem) = engine.synthesize_milestone_memory(&digest, Some("Session checkpoint")) {
+        mem.summary = format!("Session checkpoint {}", session_id.chars().take(8).collect::<String>());
+        mem.content = asked;
+        mem.metadata = json!({ "session": session_id, "device": automemory_core::resume::device_label(db) });
+        let _ = db.save_memory(&mem);
+    }
+}
+
 /// Leaves a progress memory when a session that edited files stops, so the next
 /// agent finds what happened without anyone calling `memory.digest` first. Facts come
-/// from the ledger; read-only sessions leave nothing.
+/// from the ledger; a session that edited nothing leaves what the user asked, in their words, when it was more than a nudge.
 fn save_session_checkpoint(db: &Database, session_id: &str, project_id: Option<&str>, root: &Path) {
     let engine = automemory_core::extraction::TimeSpanDigestEngine::new(db);
     let Ok(digest) = engine.generate_session_digest(session_id) else {
         return;
     };
     if digest.metrics.edits_count == 0 {
+        // A session that changed nothing still holds what the user said ("background for later", a rule, a question that took an hour to
+        // answer). Without this the next session gets none of it: the pilot's three read-only misses.
+        if let Some(text) = automemory_core::resume::asked_text(db, session_id) {
+            if let Ok(mut mem) = engine.synthesize_milestone_memory(&digest, Some("Session checkpoint")) {
+                mem.summary = format!("Session checkpoint {}", session_id.chars().take(8).collect::<String>());
+                mem.content = text;
+                mem.metadata = json!({ "session": session_id, "device": automemory_core::resume::device_label(db) });
+                let _ = db.save_memory(&mem);
+            }
+        }
         return;
     }
     // Stop fires after every agent turn. A summary that is stable per session lets
@@ -942,9 +989,20 @@ fn save_session_checkpoint(db: &Database, session_id: &str, project_id: Option<&
         mem.metadata = json!({
             "session": session_id,
             "device": automemory_core::resume::device_label(db),
+            "head": automemory_core::resume::head(root),
         });
         let status_text = mem.content.clone();
+        let metadata = mem.metadata.clone();
         let _ = db.save_memory(&mem);
+        // The task itself, in the user's words, in its own memory so the edit checkpoint stays about what changed.
+        if let Some(text) = automemory_core::resume::asked_edited_text(db, session_id) {
+            if let Ok(mut ask) = engine.synthesize_milestone_memory(&digest, Some("Session checkpoint")) {
+                ask.summary = format!("Session checkpoint ask {short}");
+                ask.content = text;
+                ask.metadata = metadata;
+                let _ = db.save_memory(&ask);
+            }
+        }
         draft_status(db, project_id, session_id, &status_text);
     }
 }
@@ -1187,6 +1245,12 @@ fn normalize_payload(event: &str, raw: &Value) -> (Option<ToolInfo>, String, Opt
             .or_else(|| tc.get("tool"))
             .and_then(|v| v.as_str())
             .unwrap_or("tool");
+        // Antigravity wraps every MCP call in `call_mcp_tool`: named as Claude Code names it, so the log and stats say which tool it was.
+        let mcp_name = (raw_name == "call_mcp_tool").then(|| {
+            let field = |k: &str| tc.get("args").and_then(|a| a.get(k)).and_then(|v| v.as_str()).unwrap_or("unknown").to_string();
+            format!("mcp__{}__{}", field("ServerName"), field("ToolName"))
+        });
+        let raw_name = mcp_name.as_deref().unwrap_or(raw_name);
 
         // Map Antigravity tool names to canonical categories
         let (category, canonical_name) = match raw_name {
@@ -1478,6 +1542,12 @@ mod native_hook_tests {
         // An ordinary shell command is not read as a patch.
         let (paths, _) = extract_target_paths_and_symbols("command", &json!({ "command": "echo hi" }));
         assert!(paths.is_empty());
+    }
+
+    #[test]
+    fn antigravity_mcp_calls_are_named_by_the_tool_inside() {
+        let raw = json!({"conversationId": "c", "toolCall": {"name": "call_mcp_tool", "args": {"ServerName": "automemory", "ToolName": "library_get", "Arguments": {"path": "a.md"}}}});
+        assert_eq!(normalize_payload("post-tool", &raw).0.unwrap().name, "mcp__automemory__library_get");
     }
 
     #[test]

@@ -15,7 +15,12 @@ opt = lambda name, default=None: args[args.index(name) + 1] if name in args else
 db = Path(opt("--db", str(Path.home() / ".automemory" / "automemory.db")))
 project = Path(opt("--project", "."))
 answers = Path(opt("--answers")) if opt("--answers") else None
-conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+try:
+    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    conn.execute("select 1 from library_files limit 1")
+except sqlite3.OperationalError:
+    # a WAL database with no AutoMemory process running has no -shm file, which read-only mode cannot create
+    conn = sqlite3.connect(f"file:{db}?immutable=1", uri=True)
 failed = warned = 0
 
 

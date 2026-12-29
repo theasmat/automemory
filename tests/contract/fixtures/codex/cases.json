@@ -14,7 +14,10 @@
   {"name": "post-tool prints an empty object", "event": "post-tool",
    "payload": {"session_id": "x1", "tool_name": "shell", "tool_input": {"command": ["ls"]}, "tool_response": {"output": "ok"}},
    "expect": {"kind": "allow"}},
-  {"name": "stop does not block with no owed work", "event": "stop",
+  {"name": "stop after edits asks once for the hand-off", "event": "stop",
    "payload": {"session_id": "x1", "hook_event_name": "Stop", "stop_hook_active": false, "last_assistant_message": "done"},
+   "expect": {"kind": "other", "contains": "continuity.brief"}},
+  {"name": "stop does not block with no owed work", "event": "stop",
+   "payload": {"session_id": "x2", "hook_event_name": "Stop", "stop_hook_active": false, "last_assistant_message": "done"},
    "expect": {"kind": "allow"}}
 ]

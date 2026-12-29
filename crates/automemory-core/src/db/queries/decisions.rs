@@ -339,6 +339,9 @@ impl Database {
             memory_content.push_str(&format!("\n**Preserved Dissent**: {}\n", dissent_text));
         }
         let now = Utc::now();
+        // Nothing checked an agent's decision: it is its claim, recalled with its name, not a verified fact.
+        let by_person = is_person_author(&d.agent);
+        let tier = if by_person { TrustTier::Verified } else { TrustTier::AgentClaim };
         let mut mem = Memory {
             id: format!("mem-{}", Uuid::new_v4().simple()),
             scope: if d.project_id.is_some() { MemoryScope::Project } else { MemoryScope::Global },
@@ -346,7 +349,7 @@ impl Database {
             memory_type: MemoryType::Decision,
             content: memory_content,
             summary: memory_summary,
-            confidence: 0.98,
+            confidence: if by_person { 0.98 } else { 0.7 },
             importance: 0.95,
             freshness: 1.0,
             status: MemoryStatus::Active,
@@ -359,12 +362,13 @@ impl Database {
             entities: d.symbols.clone(),
             metadata: serde_json::json!({
                 "decision_id": d.id,
-                "trust_tier": TrustTier::Verified.as_u8(),
+                "trust_tier": tier.as_u8(),
+                "saved_by": d.agent,
                 "agent": d.agent,
                 "alternatives": d.alternatives,
             }),
         };
-        mem.set_trust_tier(TrustTier::Verified);
+        mem.set_trust_tier(tier);
         let _ = self.save_memory(&mem);
     }
 
@@ -563,6 +567,25 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_agents_decision_is_an_unverified_claim_and_a_persons_is_not() {
+        use crate::verify::{DecayVerifier, Verifier, VerifyStatus};
+        let db = Database::open_in_memory().unwrap();
+        for (topic, agent) in [("by-agent", "codex"), ("by-person", "human")] {
+            db.record_decision(DecisionRecordArgs {
+                project_id: None, topic, decision: "d", reason: "r", alternatives: &[], dissent: None, agent, symbols: &[], evidence: &[],
+            })
+            .unwrap();
+        }
+        let notes = db.list_memories(None, None, None, 10).unwrap();
+        let note = |topic: &str| notes.iter().find(|m| m.summary.contains(topic)).unwrap();
+        assert_eq!(note("by-agent").trust_tier(), TrustTier::AgentClaim);
+        assert_eq!(note("by-agent").metadata["saved_by"], "codex");
+        assert_eq!(DecayVerifier.verify(note("by-agent")), VerifyStatus::Unverifiable);
+        assert_eq!(note("by-person").trust_tier(), TrustTier::Verified);
+        assert_eq!(DecayVerifier.verify(note("by-person")), VerifyStatus::Verified);
+    }
 
     #[test]
     fn test_record_and_supersede_decision() {

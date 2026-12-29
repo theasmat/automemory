@@ -46,7 +46,7 @@ def main():
 
         # A different agent starts a new session and is handed the brief by its hook.
         claude = json.dumps(sb.hook("claude", "prompt", {"session_id": "cl-9", "hook_event_name": "UserPromptSubmit", "prompt": "hi", "cwd": str(sb.project)})[0] or {})
-        for needle in ("Brief (what the previous sessions worked out", "Ship the shop cart", "Server-side sessions for the cart because the load balancer has no sticky routing", "(antigravity,", "Do partial refunds restore stock"):
+        for needle in ("Brief (what the previous sessions worked out", "Ship the shop cart", "Server-side sessions for the cart because the load balancer has no sticky routing", "(unverified, written by antigravity,", "Do partial refunds restore stock"):
             rep.check(needle in claude, f"Claude's first prompt carries: {needle[:48]}", claude[:300])
         agy = sb.hook("agy", "boot", {"conversationId": "ag-2", "session_id": "ag-2", "invocationNum": 0, "cwd": str(sb.project)})[1]
         rep.check("Ruled out (do not redo)" in agy, "and a new Antigravity session gets it through its injection too", agy[:200])

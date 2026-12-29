@@ -195,8 +195,29 @@ impl Database {
         reason: Option<&str>,
         evidence_ids: &[String],
     ) -> Result<()> {
-        let mem = &redacted(mem);
+        Self::write_update(&self.conn(), mem, reason, evidence_ids)
+    }
+
+    /// [`Self::update_memory`] for a writer who says which version it read: `Err(current)` when the note has moved on since, so one
+    /// agent cannot silently overwrite what another wrote in between. Check and write are one transaction, across processes too.
+    pub fn update_memory_from(&self, mem: &Memory, read_version: i64, reason: Option<&str>) -> Result<std::result::Result<(), i64>> {
         let conn = self.conn();
+        conn.execute_batch("BEGIN IMMEDIATE")?;
+        let written = (|| -> Result<std::result::Result<(), i64>> {
+            let current: i64 =
+                conn.query_row("SELECT COALESCE(MAX(version_num), 0) FROM memory_versions WHERE memory_id = ?1", params![mem.id], |r| r.get(0))?;
+            if current != read_version {
+                return Ok(Err(current));
+            }
+            Self::write_update(&conn, mem, reason, &[])?;
+            Ok(Ok(()))
+        })();
+        conn.execute_batch(if written.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
+        written
+    }
+
+    fn write_update(conn: &rusqlite::Connection, mem: &Memory, reason: Option<&str>, evidence_ids: &[String]) -> Result<()> {
+        let mem = &redacted(mem);
         // Get next version number
         let next_ver: i32 = conn.query_row(
             "SELECT COALESCE(MAX(version_num), 0) + 1 FROM memory_versions WHERE memory_id = ?1",
@@ -872,6 +893,19 @@ mod tests {
             entities: vec![],
             metadata: serde_json::json!({}),
         }
+    }
+
+    #[test]
+    fn an_update_from_an_old_version_is_refused() {
+        let db = Database::open_in_memory().unwrap();
+        db.save_memory(&note("n1", "first text of the note")).unwrap();
+        let read: i64 = db.conn().query_row("SELECT MAX(version_num) FROM memory_versions WHERE memory_id = 'n1'", [], |r| r.get(0)).unwrap();
+        let mut mem = db.get_memory_by_id("n1").unwrap().unwrap();
+        mem.content = "what agent A wrote".into();
+        assert_eq!(db.update_memory_from(&mem, read, None).unwrap(), Ok(()));
+        mem.content = "agent B, still on the old version".into();
+        assert_eq!(db.update_memory_from(&mem, read, None).unwrap(), Err(read + 1));
+        assert_eq!(db.get_memory_by_id("n1").unwrap().unwrap().content, "what agent A wrote");
     }
 
     #[test]

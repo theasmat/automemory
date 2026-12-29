@@ -125,6 +125,7 @@ Decided:
 Suggested defaults (change if you disagree):
 - **Conflicts on pull:** if a linked path already exists on the other computer with different content, never overwrite; keep the local file, put the incoming
   version in `.automemory/library/_incoming/<path>`, and show an Inbox item.
+- **Which files:** `add` and `new` keep documents (`md`, `markdown`, `txt`, `json`, `yaml`, `yml`, `toml`, `rst`, `csv`). A file kept in place with `link` may be any text type (Cursor `.mdc`, `.cursorrules`, a skill's scripts), under 1 MB, with secrets refused; `.env*`, `*.pem`, `*.key` and ssh keys are never taken.
 - **Deletes:** deleting a file here does not delete it elsewhere unless you run `library rm` (asks the password); a missing linked file is reported by `doctor`.
 - **History:** keep the last 20 revisions per file (configurable); older ones are dropped on sync cleanup.
 - **Agents writing linked files:** allowed only to files an agent created; edits to your files go through `library.propose`.

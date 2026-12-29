@@ -1,0 +1,40 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index cdabdb7..89659b3 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -27,7 +27,6 @@ What has shipped, by area. Dates are in `git log`. Open work: [docs/roadmap.md](
+ - Antigravity CLI: the session's goal reaches the hand-off. agy sends the prompt as `lastUserInput`, which the prompt hook did not read, so agy sessions handed off no goal.
+ - OpenCode hooks: `automemory connect opencode` also writes a plugin (`.opencode/plugins/automemory.js`, or `~/.config/opencode/plugins/` with `--global`) that runs `automemory hook --agent opencode` on session start, each prompt, before and after each tool, when the session goes idle and before a compaction. What the prompt hook returns (the resume pack, waiting notes) is added to the user's message, so a new OpenCode session starts with the previous session's state like Claude Code, Codex and Antigravity do; a guardrail deny or ask blocks the tool call with the reason. Before, OpenCode had MCP only and got nothing unless the model called a tool. `disconnect opencode` deletes the plugin unless it was edited. Checked end to end with OpenCode 1.19.6 against a local stub model.
+ ### Fixed
+-- Hand-off: files a session changed in a git worktree were listed with absolute paths; they are now relative to the checkout.
+ - Antigravity: the prompt digest reached agy as "[AutoMemory] [AutoMemory] Since your last prompt ..."; the prefix is now written once.
+ - OpenCode: `automemory connect opencode` now works. It wrote an `mcpServers` block to `.opencode/config.json` (global: `~/.opencode/config.json`), a file and format OpenCode never reads, so OpenCode saw no AutoMemory tools. It now writes OpenCode's `mcp` block (`type: local`, command as a list) to `.opencode/opencode.json` (global: `~/.config/opencode/opencode.json`), and `disconnect` removes it and the old entry. Found running OpenCode in the multi-agent eval.
+ - Multi-agent decisions, found by the multi-agent memory research and reproduced: an agent's `decision.record` silently superseded a person's decision on the same topic, and agents recording one topic at the same moment left several decisions in force (4 of 4 in a race test). Recording is now one write transaction that supersedes every active decision on the topic; an agent's decision on a topic a person decided is kept as a proposal ("proposed" in the MCP reply, a `decision_override` item in the Inbox; approving puts it in force). "human" and "room" are no longer accepted as an author from an MCP call or an unproven `--agent room`. A superseded decision is no longer recalled as a verified fact (its note was left active before). `automemory decision record` says when its decision was only proposed.
+diff --git a/crates/automemory-core/src/baton.rs b/crates/automemory-core/src/baton.rs
+index ae59dac..92aced9 100644
+--- a/crates/automemory-core/src/baton.rs
++++ b/crates/automemory-core/src/baton.rs
+@@ -50,8 +50,7 @@ pub fn build_packet(
+     build_packet_in(db, project_id, from_session, agent, note, None)
+ }
+ 
+-/// `build_packet`, with the checkout the session worked in: a git worktree is not a registered project path, and its files are shown
+-/// relative to it rather than as absolute paths.
++/// `build_packet`, with an extra root to show files relative to.
+ pub fn build_packet_in(
+     db: &Database,
+     project_id: Option<&str>,
+diff --git a/crates/automemory-core/src/resume.rs b/crates/automemory-core/src/resume.rs
+index a4f55fb..f0fbd2d 100644
+--- a/crates/automemory-core/src/resume.rs
++++ b/crates/automemory-core/src/resume.rs
+@@ -96,8 +96,7 @@ pub fn build_handoff(
+     cwd: &Path,
+     note: Option<&str>,
+ ) -> anyhow::Result<Baton> {
+-    let checkout = git(cwd, &["rev-parse", "--show-toplevel"]);
+-    let mut packet = crate::baton::build_packet_in(db, project_id, session_id, agent, note, checkout.as_deref())?;
++    let mut packet = crate::baton::build_packet_in(db, project_id, session_id, agent, note, None)?;
+     packet.push_str(&format!("\nDevice: {}", device_label(db)));
+     if let Some(state) = git_state(cwd) {
+         packet.push_str(&format!("\nRepository: {state}"));
