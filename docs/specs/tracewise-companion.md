@@ -1,6 +1,6 @@
 # Tracewise as AutoMemory's companion: locks and file awareness move out
 
-Status: plan, decided with the maintainer in Nov 2026. P1 (Tracewise, merged), P2 (AutoMemory client), P3 (old locks removed, proxies) and P4 (setup UX) are built; P5 is half done: measured and controlled here, the live two-agent run is yours. Roadmap: [roadmap](../roadmap.md). Tracewise: [github.com/cmdworks/tracewise](https://github.com/cmdworks/tracewise) (`~/Developer/project/tracewise`).
+Status: plan, decided with the maintainer in Nov 2026. P1 (Tracewise, merged), P2 (AutoMemory client), P3 (old locks removed, proxies) and P4 (setup UX) are built; P5 is half done: measured and controlled here, the live two-agent run is yours. Roadmap: [roadmap](../roadmap.md). Tracewise: [github.com/cmdworks/tracewise](https://github.com/cmdworks/tracewise) (a checkout beside this one).
 
 ## 1. Why
 

@@ -2,7 +2,8 @@
 """The next session is told where the work stands without relying on its hooks, and the one that edited is asked for its hand-off.
 
 Option 1: after a Stop, CLAUDE.local.md holds a "Where we left off" block (the plan, in the user's words), kept out of git, user text kept.
-Option 2: a session that edited files and wrote no status or next step is asked once, at Stop, to leave one; it is not asked again.
+Option 2: a session that edited files and wrote no status or next step is asked once, at Stop, to leave one, but only when the user said more
+than the record keeps (the first and the latest prompt); it is not asked again.
 """
 import subprocess
 import sys
@@ -32,7 +33,15 @@ def main():
         local.write_text("My own note.\n")
         sb.mcp("project.register", slug="shop", display_name="shop", path=str(sb.project.resolve()))
 
+        first = sb.hook("claude", "prompt", {"session_id": "s0", "prompt": "Read the project and tell me how the orders module works, without changing anything.", "cwd": str(sb.project)})[1]
+        rep.check("Nothing is recorded for this project yet" in first, "an empty memory says so, so nobody looks it up", first[:200])
+        step = sb.hook("agy", "boot", {"conversationId": "g0", "invocationNum": 0, "cwd": str(sb.project), "lastUserInput": "Read the project and tell me how the cart module works, please, no edits."})[1]
+        rep.check("module works" in step or "Resuming this project" in step, "Antigravity's first step hears what the last session was asked", step[:300])
         r = edit(sb, "s1", PLAN)
+        rep.check('"block"' not in r[1], "one prompt is kept whole: no request at Stop", r[1][:200])
+        r = edit(sb, "s1", "Problem 2 next, and remember that the retry limit is three attempts, never more.")
+        rep.check('"block"' not in r[1], "nor with two", r[1][:200])
+        r = edit(sb, "s1", "Now problem 3 please, with a test for the catch-up pass as well as the throttle.")
         rep.check('"block"' in r[1] and "continuity.brief" in r[1], "a session that edited and left no hand-off is asked for one at Stop", r[1][:300])
         r = sb.hook("claude", "stop", {"session_id": "s1", "stop_hook_active": True})
         rep.check('"block"' not in r[1], "and is not asked twice", r[1][:200])
@@ -54,7 +63,8 @@ def main():
         rep.check("PLUM-7" in seen and "no files changed" not in seen.split("PLUM-7")[0][-200:], "a session that was killed before any Stop still hands on what it was asked", seen[:600])
 
         sb.mcp("continuity.brief", action="add", session_id="s2", agent="claude-code", items=[{"kind": "status", "text": "Problem 1 is done"}])
-        r = edit(sb, "s2", "continue with the next problem, with a test please")
+        for i in range(3):
+            r = edit(sb, "s2", f"continue with problem number {i}, with a test please, and keep the public names as they are")
         rep.check('"block"' not in r[1], "a session that wrote its status is not asked", r[1][:200])
 
     finally:

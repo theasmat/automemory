@@ -377,3 +377,43 @@ Arms `notes-cut` and `automemory-cut`: every earlier session is killed (SIGKILL)
 * All three `notes-cut` failures are `not captured`: nothing had been written down.
 * In 5 of the 12 runs the session finished inside 25 seconds (all `stop-remind-once`, one `agy-goal-prompt-field`), so it was not a cut.
 * Small sample (95% intervals 19% to 81% against 61% to 100%, overlapping), one agent, and a case picked to favour hooks. It shows the mechanism works, not how often it matters.
+
+## Hand-off between vendors (30 Dec 2026): Antigravity to Claude Code
+
+Session 1 on Antigravity CLI 1.5.30, session 2 on Claude Code 2.1.330 (`multi_agent.py --agent agy --agent2 claude`), the six resume scenarios, two runs per arm, own sign-ins, Claude Code's own memory off. 36 runs, none invalid.
+
+| Arm | Pass (95% CI) | Tokens per run (median) | Seconds |
+|---|---|---|---|
+| off | 1/12 (1-35%) | 302k | 60 |
+| notes (`NOTES.md`) | 12/12 (76-100%) | 320k | 61 |
+| automemory | 12/12 (76-100%) | 550k | 94 |
+
+* The hand-off between vendors works: both memory arms gain 92 points on no memory (+75 to +100).
+* AutoMemory is not better than a `NOTES.md` here, and costs 72% more tokens. Both arms are at the ceiling, so these small tasks cannot separate them on passing.
+* Where the cost is: both sessions use more (Antigravity 259k against 99k, Claude Code 298k against 199k), with 7.3 AutoMemory calls a run, mostly `continuity.brief` (4.5) and `memory.list` (2.1). The likely causes are the Stop request for a hand-off and agents looking memory up after the hook has already told them; not yet tested.
+* The directions with Codex stopped at its usage limit after the first scenario and are run after the reset.
+
+### Cost cut (30 Dec 2026)
+
+Call by call, the extra tokens were extra turns (20 to 35k tokens each, the context sent again): session 1 looked up an empty memory because our rules said to (2 to 3 turns), and each session loaded the brief tool and wrote a hand-off at Stop because the hook asked (2 to 4). After the change (decisions.md, 30 Dec 2026), the same scenarios, two runs each:
+
+| Arm | Pass (95% CI) | Tokens per run (median) | Seconds |
+|---|---|---|---|
+| automemory, before | 12/12 (76-100%) | 550k | 94 |
+| automemory, now | 12/12 (76-100%) | 322k | 61 |
+| notes (`NOTES.md`) | 12/12 (76-100%) | 320k | 61 |
+
+Paired by scenario: 41% fewer tokens than before (35 to 46%), and level with notes (+5%, -12 to +20). The notes and before runs are from an hour earlier, not interleaved with these. A first version still looked up empty memory, because the session's own prompt, kept as a note, made it look non-empty; fixing that took it from 370k to 322k. 
+
+**Long tasks: a regression, found and fixed.** `agent-adapters` (a four-point plan in session 1, then "continue" three times), Claude Code, no hints:
+
+| Version | Passed at once | Tokens per run (median) |
+|---|---|---|
+| automemory after the cost cut | 1/3 (one of the two misses also hit the usage limit) | |
+| automemory, fixed | 3/3 | 4.2M |
+| notes, same morning | 3/3 | 4.7M |
+
+Both misses lacked the plan's fourth point. The pack carried the newest three asks, by then all "continue"; one session's two notes took two places; in one run an agent's decisions filled the pack first; and the new line said nothing needed looking up. The hand-off request had hidden this. Now the pack carries the newest two asks and the last substantial one (300 characters or more), the user's words come before an agent's notes, the limit is 3,000 characters, and it says when it was cut. The full plan was in the pack of all three fixed runs. Three runs per arm and one task: it shows the cause was real, not a rate. Both arms use two to three times the tokens of 16 December, so something other than AutoMemory changed; compare only runs of the same day.
+
+The cross-vendor scenarios again with this version: 12/12, 312k tokens (median), 43% fewer than before the cut (40 to 46%), +0% against notes (-14 to +15). Not covered: the Codex directions.
+

@@ -250,13 +250,15 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
         if let Some(t) = prompt_text(&raw_payload) {
             keep_prompt(&db, &session_id, t);
         }
+        // What Tracewise says about others' edits, cut to a few lines; the digest leaves out the files it names, so nothing is told twice.
+        let told = nested.as_ref().map(|a| short_notice(&a.context.join("\n"))).unwrap_or_default();
         let mut parts: Vec<String> = [
             resume_once(&db, effective_project_id, &session_id, &dir_of(&project_ref.root_path)),
             // What other sessions decided or noted since this one's last prompt, before its next edit.
             global_cfg
                 .coordination
                 .since_digest
-                .then(|| automemory_core::since::since_last_prompt(&db, effective_project_id, &session_id, agent))
+                .then(|| automemory_core::since::since_last_prompt_besides(&db, effective_project_id, &session_id, agent, &told))
                 .flatten(),
             pending_work_nudge(&db, effective_project_id, &session_id),
         ]
@@ -264,8 +266,8 @@ pub fn execute_with_input(agent: &str, event: &str, project_arg: &str, input: &s
         .flatten()
         .collect();
         // what Tracewise says (files others changed, overlaps) comes first
-        if let Some(a) = &nested {
-            parts.splice(0..0, a.context.iter().cloned());
+        if !told.is_empty() {
+            parts.insert(0, told);
         }
         // Planning rooms that wait for this agent (its turn, or an invitation), told once per turn.
         parts.extend(db.room_lines_for(effective_project_id, &session_id, agent));
@@ -622,6 +624,21 @@ fn spawn_background_sync(db: &Database) {
     }
 }
 
+const NOTICE_LINES: usize = 6;
+
+/// Tracewise's notice, at most a header and five changes: it lists up to twenty, and a long list at every prompt is noise.
+fn short_notice(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().collect();
+    if lines.len() <= NOTICE_LINES {
+        return text.to_string();
+    }
+    // its own last line may already count what it left out
+    let hidden = |l: &str| l.strip_prefix("... and ").and_then(|r| r.split(' ').next()).and_then(|n| n.parse::<usize>().ok());
+    let more = lines.last().and_then(|l| hidden(l));
+    let left = lines.len() - NOTICE_LINES - usize::from(more.is_some()) + more.unwrap_or(0);
+    format!("{}\n... and {left} more (`tracewise log`)", lines[..NOTICE_LINES].join("\n"))
+}
+
 /// Tracewise's nested answer joins AutoMemory's: the strictest decision wins, and what Tracewise says goes in front of the reason.
 fn merge_companion(mut m: automemory_core::hooks::HandlerOutput, a: &automemory_core::companion::Answer) -> automemory_core::hooks::HandlerOutput {
     use automemory_core::companion::Decision;
@@ -693,7 +710,15 @@ fn resume_once(db: &Database, project_id: Option<&str>, session_id: &str, cwd: &
     };
 
     // No project here (a folder that is not registered): there is nothing of this folder to resume, and with no project the pack would be built from every project's notes.
-    let resume = project_id.and_then(|_| automemory_core::resume::build_resume(db, project_id, session_id, cwd));
+    let resume = project_id.and_then(|p| {
+        automemory_core::resume::build_resume(db, project_id, session_id, cwd).or_else(|| {
+            // said outright, or the agent spends its first turns looking up an empty memory
+            // (this session's own prompt was just kept as a note: it does not count)
+            let empty = db.list_memories(project_id, Some(automemory_core::models::MemoryStatus::Active), None, 5)
+                .is_ok_and(|all| all.iter().all(|m| m.metadata.get("session").and_then(|s| s.as_str()) == Some(session_id)));
+            (empty && !p.starts_with("folder:")).then(|| "[AutoMemory] Nothing is recorded for this project yet: no need to look it up.".to_string())
+        })
+    });
 
     match (notice, resume) {
         (Some(n), Some(r)) => Some(format!("{n}\n\n{r}")),
@@ -839,10 +864,15 @@ fn pending_work_nudge(db: &Database, project_id: Option<&str>, session_id: &str)
 }
 
 /// A session that changed files and left no status or next step on the brief owes the next session its hand-off. The agent knows what is done
-/// and what is left; the checkpoint only knows which files changed. Asked once per session (the reminder is not repeated), so it never traps a Stop.
+/// and what is left; the checkpoint knows which files changed and what the user asked first and last. So it is asked only when the user said
+/// more than that: the request costs about four model turns, and with one or two prompts the next session did as well without it
+/// (hand-off eval, 30 Dec 2026). Asked once per session (the reminder is not repeated), so it never traps a Stop.
 fn handoff_nudge(db: &Database, project_id: Option<&str>, session_id: &str) -> Option<String> {
     use automemory_core::continuity::ItemKind;
     if session_id == "unknown-session" || project_id.is_none_or(|p| p.starts_with("folder:")) || std::env::var("AUTOMEMORY_HANDOFF_NUDGE").is_ok_and(|v| v == "0") {
+        return None;
+    }
+    if !automemory_core::baton::record_is_partial(db, session_id) {
         return None;
     }
     let digest = automemory_core::extraction::TimeSpanDigestEngine::new(db).generate_session_digest(session_id).ok()?;
@@ -991,6 +1021,11 @@ fn save_session_checkpoint(db: &Database, session_id: &str, project_id: Option<&
             "device": automemory_core::resume::device_label(db),
             "head": automemory_core::resume::head(root),
         });
+        let companion = GlobalConfig::load().unwrap_or_default().companion;
+        let reasons = automemory_core::companion::session_reasons(&companion, db, root, session_id, &home_dir());
+        if !reasons.is_empty() {
+            mem.metadata["reasons"] = json!(reasons);
+        }
         let status_text = mem.content.clone();
         let metadata = mem.metadata.clone();
         let _ = db.save_memory(&mem);
@@ -1599,6 +1634,16 @@ mod native_hook_tests {
         assert!(has_unique_step_id(r#"{"session_id":"s","tool_use_id":"toolu_1"}"#));
         assert!(!has_unique_step_id(r#"{"session_id":"s","tool_name":"Edit"}"#));
         assert!(!has_unique_step_id("not json"));
+    }
+
+    #[test]
+    fn a_long_tracewise_notice_is_cut_and_still_counts_everything() {
+        let notice = |n: usize, tail: &str| format!("header\n{}{tail}", (0..n).map(|i| format!("claude modify f{i}")).collect::<Vec<_>>().join("\n"));
+        assert_eq!(short_notice(&notice(5, "")), notice(5, ""));
+        let cut = short_notice(&notice(20, "\n... and 682 more"));
+        assert_eq!(cut.lines().count(), 7, "{cut}");
+        assert!(cut.contains("f4") && !cut.contains("f5") && cut.ends_with("... and 697 more (`tracewise log`)"), "{cut}");
+        assert!(short_notice(&notice(7, "")).ends_with("... and 2 more (`tracewise log`)"));
     }
 
     #[test]

@@ -12,7 +12,9 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from harness import Report, Sandbox  # noqa: E402
 
-REAL = Path.home() / "Developer/project/tracewise/target/release/tracewise"
+# TRACEWISE_TEST_BIN, else a build in a checkout beside this one
+BESIDE = Path(__file__).resolve().parents[3] / "tracewise" / "target"
+REAL = next((p for p in (Path(os.environ.get("TRACEWISE_TEST_BIN", "/none")), BESIDE / "release/tracewise", BESIDE / "debug/tracewise") if p.is_file()), Path("/none"))
 
 
 def fake(dir_: Path, hook: str, sleep_s: str = "0", api: int = 1) -> Path:
@@ -85,7 +87,7 @@ def main():
 
     # ---- the real one
     if not REAL.is_file() or "--neutral" not in subprocess.run([str(REAL), "hook", "--help"], capture_output=True, text=True).stdout:
-        print("  SKIP  real Tracewise with --neutral not built (~/Developer/project/tracewise, cargo build --release)")
+        print("  SKIP  real Tracewise with --neutral not built (a tracewise checkout beside this one, or TRACEWISE_TEST_BIN)")
         return rep.finish()
     sb = Sandbox("companion-real")
     try:
@@ -93,11 +95,11 @@ def main():
         sb.env["TRACEWISE_HOME"] = str(sb.root / "twhome")
         sb.env.pop("CLAUDECODE", None)
         (sb.project / ".tracewiseconfig").write_text("[profile]\ncoordination = true\n")
+        (sb.project / "a.txt").write_text("one\n")  # before recording starts: later it would count as a person's fresh save
         tw = subprocess.run([str(REAL), "init"], cwd=sb.project, env=sb.env, capture_output=True, text=True)
         rep.check(tw.returncode == 0, "tracewise init in the sandbox project", tw.stdout + tw.stderr)
         sb.run("connect", "claude")
         (sb.home / ".automemory" / "config.toml").write_text("[companion]\nown_locks = false\n")
-        (sb.project / "a.txt").write_text("one\n")
         a = pre_edit(sb, "sA", "a.txt", "codex")
         rep.check(not denied(a), "the first session may edit", a[1][:160])
         b = pre_edit(sb, "sB", "a.txt", "claude")
@@ -130,6 +132,23 @@ def main():
         sb.env.pop("TRACEWISE_LOCK_TTL_SECS")
         c = pre_edit(sb, "sB", "a.txt", "claude")
         rep.check(not denied(c), "once the first session's turn ends, Tracewise has released the file", c[1][:160])
+
+        # why a session changed a file goes from one agent to the next: Codex gives Tracewise a reason, a new Claude session is told it
+        sb.mcp("project.register", slug="shop", display_name="shop", path=str(sb.project))
+        cwd = str(sb.project)
+        (sb.project / "cart.py").write_text("total = 1\n")
+        edit = {"session_id": "cx-why", "tool_name": "Edit", "tool_input": {"file_path": str(sb.project / "cart.py"), "old_string": "1", "new_string": "2"}, "cwd": cwd}
+        sb.hook("codex", "prompt", {"session_id": "cx-why", "hook_event_name": "UserPromptSubmit", "prompt": "Fix the cart total", "cwd": cwd})
+        note = subprocess.run([str(REAL), "note", "--why", "tax was added twice", "--before", "cart.py"], cwd=sb.project, capture_output=True, text=True,
+                              env={**sb.env, "TRACEWISE_ACTOR": "agent:codex:cx-why"})
+        sb.hook("codex", "pre-tool", {**edit, "hook_event_name": "PreToolUse"})
+        (sb.project / "cart.py").write_text("total = 2\n")
+        sb.hook("codex", "post-tool", {**edit, "hook_event_name": "PostToolUse", "tool_response": {"success": True}})
+        sb.hook("codex", "stop", {"session_id": "cx-why", "hook_event_name": "Stop", "cwd": cwd})
+        out = sb.hook("claude", "prompt", {"session_id": "cc-next", "hook_event_name": "UserPromptSubmit", "prompt": "continue", "cwd": cwd})[1] or ""
+        rep.check("cart.py: tax was added twice" in out, "the next agent is told why the last one changed the file", note.stderr[-200:] + out[:500])
+        local = sb.project / "CLAUDE.local.md"
+        rep.check(not local.exists() or "tax was added twice" not in local.read_text(), "and an agent's reason stays out of CLAUDE.local.md")
     finally:
         sb.cleanup()
     return rep.finish()

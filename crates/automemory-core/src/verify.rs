@@ -35,6 +35,12 @@ pub trait Verifier {
 /// no file or git cannot answer. "unchanged" means only that those files are as they were when the note was written; it does not make the
 /// note right, so it is never reported as "verified". Checks at most five files, and runs git, so it belongs on recall, not on every hook.
 pub fn cited_code(memory: &Memory, root: &std::path::Path) -> Option<(&'static str, String)> {
+    cited_code_explained(memory, root, &|_| None)
+}
+
+/// The same, asking `last_change` who changed the file that moved, and why.
+pub fn cited_code_explained(memory: &Memory, root: &std::path::Path, last_change: &dyn Fn(&str) -> Option<String>) -> Option<(&'static str, String)> {
+    let by = |rel: &str| last_change(rel).map(|c| format!("; last change: {c}")).unwrap_or_default();
     let cited: Vec<&str> = ["files_modified", "files"]
         .iter()
         .find_map(|k| memory.metadata.get(*k).and_then(|v| v.as_array()))
@@ -47,14 +53,14 @@ pub fn cited_code(memory: &Memory, root: &std::path::Path) -> Option<(&'static s
     for f in &cited {
         let rel = std::path::Path::new(f).strip_prefix(root).unwrap_or(std::path::Path::new(f)).to_string_lossy().to_string();
         if !root.join(&rel).exists() {
-            return Some(("missing", format!("{rel} no longer exists")));
+            return Some(("missing", format!("{rel} no longer exists{}", by(&rel))));
         }
         let last = crate::resume::git(root, &["log", "-1", "--format=%ct", "--", &rel]).and_then(|t| t.parse::<i64>().ok());
         if last.is_some_and(|t| t > since) {
-            return Some(("changed", format!("{rel} was committed to after this note was written")));
+            return Some(("changed", format!("{rel} was committed to after this note was written{}", by(&rel))));
         }
         if crate::resume::git(root, &["status", "--porcelain", "--", &rel]).is_some_and(|s| !s.is_empty()) {
-            return Some(("changed", format!("{rel} has uncommitted changes")));
+            return Some(("changed", format!("{rel} has uncommitted changes{}", by(&rel))));
         }
     }
     Some(("unchanged", format!("{} cited file(s) as they were when the note was written", cited.len())))
@@ -219,6 +225,8 @@ mod tests {
         git(&["commit", "-qam", "again"]);
         m.updated_at = Utc::now() - Duration::minutes(5); // the file was committed after this note
         assert_eq!(cited_code(&m, &dir).unwrap().0, "changed");
+        let why = cited_code_explained(&m, &dir, &|f| Some(format!("codex, \"rename in {f}\""))).unwrap().1;
+        assert!(why.ends_with("; last change: codex, \"rename in a.rs\""), "{why}");
         std::fs::remove_file(dir.join("a.rs")).unwrap();
         assert_eq!(cited_code(&m, &dir).unwrap().0, "missing");
         m.metadata = serde_json::json!({});
