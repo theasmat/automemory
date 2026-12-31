@@ -19,6 +19,16 @@ fn ask_key(session: &str) -> String {
     format!("session_ask:{session}")
 }
 
+fn partial_key(session: &str) -> String {
+    format!("session_partial:{session}")
+}
+
+/// Whether the user told this session something the automatic record lost: a prompt between the first and the latest, or the end of a long
+/// one. Only then is a hand-off written by the agent worth the turns it costs.
+pub fn record_is_partial(db: &Database, session: &str) -> bool {
+    db.sync_kv_get(&partial_key(session)).is_some()
+}
+
 /// Kept by the prompt hook: the session's first prompt is its goal, every later one its latest ask. Secrets removed and the home folder
 /// shown as `~` before anything is stored; local to this computer until a hand-off carries it.
 pub fn remember_prompt(db: &Database, session: &str, text: &str, home: &std::path::Path) {
@@ -26,11 +36,18 @@ pub fn remember_prompt(db: &Database, session: &str, text: &str, home: &std::pat
         return;
     }
     let Some(t) = crate::continuity::import::clean(text, home) else { return };
-    if db.sync_kv_get(&goal_key(session)).is_none() {
-        db.sync_kv_set(&goal_key(session), &crate::text::clip(&t, GOAL_CHARS));
-    } else {
-        db.sync_kv_set(&ask_key(session), &crate::text::clip(&t, ASK_CHARS));
+    let (goal, ask) = session_goal(db, session);
+    let (key, max) = if goal.is_none() { (goal_key(session), GOAL_CHARS) } else { (ask_key(session), ASK_CHARS) };
+    let kept = crate::text::clip(&t, max);
+    // Antigravity sends the same prompt again at every step
+    if ask.as_ref() == Some(&kept) || ask.is_none() && goal.as_deref() == Some(&crate::text::clip(&t, GOAL_CHARS)) {
+        return;
     }
+    // what is about to be written over (a nudge is no loss), or does not fit
+    if ask.is_some_and(|a| a.chars().count() >= crate::resume::ASKED_MIN_CHARS) || t.chars().count() > max {
+        db.sync_kv_set(&partial_key(session), "1");
+    }
+    db.sync_kv_set(&key, &kept);
 }
 
 /// What the user asked `session`: its goal and, when there was a later prompt, the latest ask.
@@ -260,6 +277,27 @@ mod tests {
         assert!(packet.contains("decision[auth]: JWT in cookie"));
         assert!(packet.contains("blocker: flaky redis test"));
         assert!(packet.contains("next: finish auth"));
+    }
+
+    #[test]
+    fn the_record_is_partial_only_when_something_the_user_said_is_lost() {
+        let db = Database::open_in_memory().unwrap();
+        let home = std::path::Path::new("/nonexistent-home");
+        let long = |s: &str| format!("{s}: an unknown discount code raises ValueError and never returns None");
+        let say = |session: &str, t: &str| remember_prompt(&db, session, t, home);
+        for _ in 0..5 {
+            say("a", &long("step 1")); // Antigravity: the same prompt at every step
+        }
+        assert_eq!(session_goal(&db, "a").1, None, "a repeated prompt is not a second ask");
+        say("a", "go on");
+        say("a", &long("step 2"));
+        assert!(!record_is_partial(&db, "a"), "first and latest are kept, and a nudge is no loss");
+        say("a", &long("step 3"));
+        assert!(record_is_partial(&db, "a"), "step 2 is gone");
+        say("b", &"x".repeat(GOAL_CHARS + 1));
+        assert!(record_is_partial(&db, "b"), "the end of a long prompt is gone");
+        say("c", &"y".repeat(GOAL_CHARS));
+        assert!(!record_is_partial(&db, "c"));
     }
 
     #[test]

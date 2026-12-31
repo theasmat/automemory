@@ -72,12 +72,17 @@ fn run(program: &Path, args: &[&str], stdin: &str, timeout: Duration) -> Option<
     if let Some(mut si) = child.stdin.take() {
         let _ = si.write_all(stdin.as_bytes());
     }
+    // read while it runs: an answer longer than the pipe holds (64 KB) would block it, and look like a timeout
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut out = String::new();
+        stdout.read_to_string(&mut out).map(|_| out)
+    });
     let start = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                let mut out = String::new();
-                child.stdout.take()?.read_to_string(&mut out).ok()?;
+                let out = reader.join().ok()?.ok()?;
                 return status.success().then_some(out);
             }
             Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(1)),
@@ -157,7 +162,7 @@ pub fn call(c: &Companion, agent: &str, event: &str, payload: &str, timeout: Dur
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))] // the stand-in Tracewise is a shell script
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
@@ -405,9 +410,60 @@ pub fn file_changes(settings: &CompanionSettings, db: &Database, project_id: Opt
     Ok(out)
 }
 
+/// Why `session` changed files, as recorded in Tracewise: (path, reason), newest first, one per file, at most five. Only reasons someone gave
+/// (not the automatic ones), secrets removed. Empty without a companion; asked at Stop, so it gives up quickly.
+pub fn session_reasons(settings: &CompanionSettings, db: &Database, dir: &Path, session: &str, home: &Path) -> Vec<(String, String)> {
+    let Some(c) = detect(settings, db) else { return Vec::new() };
+    let d = dir.to_string_lossy();
+    let Some(out) = run(&c.path, &["-C", d.as_ref(), "log", "--json", "--limit", "200"], "", Duration::from_millis(settings.timeout_ms)) else {
+        return Vec::new();
+    };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(out.trim()) else { return Vec::new() };
+    let given: Vec<serde_json::Value> = v.as_array().into_iter().flatten().filter(|r| r["why_auto"].as_bool() != Some(true)).cloned().collect();
+    let mut found: Vec<(String, String)> = Vec::new();
+    for ch in parse_changes(&serde_json::Value::Array(given)) {
+        let Some(why) = ch.why.filter(|_| ch.session == session).and_then(|w| crate::continuity::import::clean(&w, home)) else { continue };
+        if found.len() < 5 && !found.iter().any(|(p, _)| *p == ch.path) {
+            found.push((ch.path, crate::text::clip(&why.split_whitespace().collect::<Vec<_>>().join(" "), 120)));
+        }
+    }
+    found
+}
+
 #[cfg(test)]
 mod change_tests {
     use super::*;
+
+    #[cfg(unix)] // the stand-in Tracewise is a shell script
+    #[test]
+    fn a_sessions_reasons_are_its_own_given_and_once_per_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("am-reasons-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let row = |id: &str, path: &str, session: &str, why: &str, auto: bool| {
+            serde_json::json!({"id": id, "path": path, "actor": {"kind": "agent", "name": "codex", "session": session}, "time": {"end": "2026-12-29T09:00:00Z"}, "why": why, "why_auto": auto})
+        };
+        let mut rows = vec![
+            row("1", "cart.py", "s1", "fix the rounding bug, key sk-abcdefghijklmnopqrstuvwxyz1234", false),
+            row("2", "cart.py", "s1", "an older reason", false),
+            row("3", "tax.py", "s1", "small change", true),
+            row("4", "user.py", "s2", "another session's", false),
+        ];
+        // more than a pipe holds: the reader must not wait for the end first
+        rows.extend((0..600).map(|i| row(&format!("x{i}"), "big.py", "s3", &"y".repeat(120), false)));
+        std::fs::write(dir.join("log.json"), serde_json::Value::Array(rows).to_string()).unwrap();
+        let bin = dir.join("tracewise");
+        std::fs::write(&bin, format!("#!/bin/sh\ncase \"$1\" in companion) echo '{{\"api\":1}}';; *) cat {}/log.json;; esac\n", dir.display())).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let db = Database::open_in_memory().unwrap();
+        db.sync_kv_set(PROBE_KEY, &serde_json::json!({"at": chrono::Utc::now().timestamp(), "path": bin.display().to_string(), "version": "1"}).to_string());
+        let settings = CompanionSettings { tracewise: "auto".into(), timeout_ms: 5000, ..Default::default() };
+        let got = session_reasons(&settings, &db, &dir, "s1", Path::new("/nonexistent-home"));
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(got[0].0 == "cart.py" && got[0].1.starts_with("fix the rounding bug") && !got[0].1.contains("sk-abcdef"), "{got:?}");
+        assert!(session_reasons(&CompanionSettings { tracewise: "off".into(), ..settings }, &db, &dir, "s1", Path::new("/")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn records_are_read_and_odd_ones_skipped() {

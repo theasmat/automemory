@@ -127,6 +127,15 @@ pub(crate) fn cap_low_tiers(
         .collect()
 }
 
+/// Who last changed a file a note cites, and why, from Tracewise. For at most three notes per recall, since each asks another program.
+fn last_change(dir: &std::path::Path, rel: &str, asked: &std::cell::Cell<usize>) -> Option<String> {
+    let off = automemory_core::config::GlobalConfig::load().is_ok_and(|g| g.companion.tracewise.eq_ignore_ascii_case("off"));
+    if off || asked.replace(asked.get() + 1) >= 3 {
+        return None;
+    }
+    automemory_core::history::detect(dir).recent_changes(rel, 1).first().map(|c| c.describe())
+}
+
 /// Shared recall path: ranks through the Retriever port over the MemoryStore
 /// port, attaches verify status + trust tier, and withholds Tier 4+ unless
 /// explicitly requested (PRD trust table).
@@ -146,6 +155,7 @@ pub(crate) fn recall_via(
     };
     match retriever.retrieve(query, project_id, fetch) {
         Ok(results) => {
+            let asked = std::cell::Cell::new(0);
             let formatted: Vec<_> = cap_low_tiers(results, policy, limit, include_untrusted)
                 .into_iter()
                 .map(|(m, rank)| {
@@ -157,7 +167,7 @@ pub(crate) fn recall_via(
                     } else {
                         verifier.verify(&m).to_string()
                     };
-                    let code = std::env::current_dir().ok().and_then(|d| automemory_core::verify::cited_code(&m, &d));
+                    let code = std::env::current_dir().ok().and_then(|d| automemory_core::verify::cited_code_explained(&m, &d, &|rel| last_change(&d, rel, &asked)));
                     json!({
                         "id": m.id,
                         "type": m.memory_type.to_string(),
@@ -394,7 +404,7 @@ impl ToolRegistry {
             },
             ToolDefinition {
                 name: "memory.list".to_string(),
-                description: "List memories filtered by project, type, status, or confidence. view picks what to list: memories (default), constitution (the short list of core rules, invariants and gotchas: read it first), context (a bounded package for a task: task_query, max_tokens), topics (what can be queried), skills (playbooks learned from successes), digest (what happened in a time span: span, session_id, auto_save).".to_string(),
+                description: "List memories filtered by project, type, status, or confidence. view picks what to list: memories (default), constitution (the short list of core rules, invariants and gotchas), context (a bounded package for a task: task_query, max_tokens), topics (what can be queried), skills (playbooks learned from successes), digest (what happened in a time span: span, session_id, auto_save).".to_string(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {
@@ -869,7 +879,7 @@ impl ToolRegistry {
             },
             ToolDefinition {
                 name: "continuity.brief".to_string(),
-                description: "The brief other sessions left for this project (goal, decisions, what was ruled out and why, open questions, next steps) and how you add to it. Call action get at the start of a task; call action add before you stop, before a compaction, and whenever the human says \"hand off\". Confirm or correct items marked draft. Items from a person cannot be changed by agents.".to_string(),
+                description: "The brief other sessions left for this project (goal, decisions, what was ruled out and why, open questions, next steps) and how you add to it. Call action get at the start of a task unless a \"Resuming this project\" pack was given to you (it carries the brief); call action add before a compaction, when you stop with the work unfinished, and whenever the human says \"hand off\". Confirm or correct items marked draft. Items from a person cannot be changed by agents.".to_string(),
                 input_schema: json!({
                     "type": "object",
                     "properties": {

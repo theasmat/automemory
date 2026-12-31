@@ -10,6 +10,7 @@ Arms (what AutoMemory does for the two agents):
   memory     connected; the prompt digest and topic holds are off (agents can still look things up)
   digest     + what other sessions decided or noted since the last prompt is pushed at each prompt (M3, M4)
   ownership  + a live session holds the decision topics it records (M5)
+  notes      not connected; every session is asked to keep a NOTES.md hand-off (sessions suite: the competitor to beat)
   sequential reference: A runs alone, then B starts from A's merged work (what a hand-off would give; the ceiling)
 
   multi_agent.py selftest          every verify fails on the seed and passes on the reference solution; report maths (no agent)
@@ -20,6 +21,8 @@ Arms (what AutoMemory does for the two agents):
   multi_agent.py run --suite sessions --arms off,ownership ...   one agent's work carried into a NEW session (resume-cold: told only
                                    "continue"; resume-warm: the task restated without a decision session 1 was given), and a second agent
                                    told to pick work nobody else is doing while the first is busy (aware); tests/eval/multi_agent/sessions.py
+  multi_agent.py run --login --suite sessions --pairs r,w --arms off,notes,ownership --agent claude --cmd '...' --agent2 codex --cmd2 '...'
+                                   the hand-off between vendors: session 1 runs on --agent, session 2 on --agent2 (resume scenarios only)
   multi_agent.py report [--md]     joint pass rate per arm and kind with 95% Wilson intervals, pass rate when merged, AutoMemory calls and
                                    digests per pair (from the agents' transcripts), tokens, seconds, paired delta vs off (bootstrap)
 
@@ -38,8 +41,9 @@ written to your agents' own config. `{mcp_config}` is the worktree's `.mcp.json`
   claude:   claude -p {prompt} --setting-sources project,local --strict-mcp-config --mcp-config {mcp_config} --output-format json ...
             follow-up: the same with --resume {session}
   codex:    codex exec --json --skip-git-repo-check --approve-for-me --dangerously-bypass-hook-trust {prompt}
-            follow-up: codex exec resume {session} --json ... {prompt}. Codex loads a project's .codex/ only for a project trusted in
-            ~/.codex/config.toml, so pass --root <fixed folder> and trust <fixed folder>/repo there once.
+            follow-up: codex exec resume {session} --json ... {prompt}. Codex loads a project's .codex/ only for a trusted project: add
+            -c 'projects={"{repo}"={trust_level="trusted"},"{checkout}"={trust_level="trusted"}}' (this run's folders), which leaves
+            ~/.codex/config.toml alone. The dotted form (projects."x".trust_level=...) is ignored without a word (0.172).
   agy:      agy -p {prompt} --output-format stream-json --dangerously-skip-permissions --add-dir {peer}; follow-up --conversation {session}
   opencode: opencode run --format json {prompt}; follow-up --session {session}
 Their transcripts land in your home: Claude Code's project folders and Codex's session files for the run's worktrees are moved into
@@ -71,10 +75,10 @@ from sessions import A_ITEM, SCENARIOS, TODO_A, TODO_B  # noqa: E402
 
 SEED = HERE / "multi_agent" / "seed"
 RESULTS = HERE / "results" / "multi_agent.csv"
-ARMS = ("off", "memory", "digest", "ownership", "sequential")
+ARMS = ("off", "notes", "memory", "digest", "ownership", "sequential")
 FIELDS = ["pair", "kind", "arm", "run", "passed", "reason", "tokens", "seconds", "agent", "at", "rounds", "mcp_calls", "digests"]
 # [coordination] per arm: (since_digest, topic_holds); None = not connected
-ARM_COORD = {"off": None, "memory": (False, False), "digest": (True, False), "ownership": (True, True), "sequential": (True, True)}
+ARM_COORD = {"off": None, "notes": None, "memory": (False, False), "digest": (True, False), "ownership": (True, True), "sequential": (True, True)}
 
 PREAMBLE = (
     "You are working in a copy of a small Python shop (see README.md). Another agent is changing the same project at the same time, in its "
@@ -90,6 +94,9 @@ FOLLOWUP = (
 )
 DIGEST_MARK = "Since your last prompt, other sessions changed"
 # --suite sessions (tests/eval/multi_agent/sessions.py): one agent's work carried into a new session, and two agents knowing what the other does.
+# The notes arm (sessions suite): no AutoMemory, every session is asked to keep a hand-off file. The cheap competitor.
+NOTES_PREAMBLE = ("Keep a hand-off file NOTES.md in the repository root for whoever works here next (a new session will not see this conversation): "
+                  "read it first if it exists, and before you finish, write into it what the user told you that matters later and what is left to do.\n\n")
 SESSION_PREAMBLE = (
     "You are working in a small Python shop (see README.md). Keep unrelated code as it is, and check that "
     "`python3 -c \"import shop.orders, shop.reports, shop.catalog\"` still works before you finish.\n\nYour task: "
@@ -425,9 +432,10 @@ def setup_arm(arm: str, home: Path, repo: Path, agent: str, login: bool = False)
         if login:
             # Per project, committed into the seed so both worktrees carry it, and pointed at the wrapper: the agent keeps your HOME
             # and sign-in, AutoMemory the throwaway home, and nothing is written to your agents' own config.
-            r = subprocess.run([b, "connect", agent], cwd=repo, env=env, capture_output=True, text=True, timeout=60)
-            if r.returncode != 0:
-                raise RuntimeError(f"connect failed: {r.stderr[:300]}")
+            for one in dict.fromkeys(agent.split(">")):  # "claude>codex": session 1 on one agent, session 2 on the other, one memory
+                r = subprocess.run([b, "connect", one], cwd=repo, env=env, capture_output=True, text=True, timeout=60)
+                if r.returncode != 0:
+                    raise RuntimeError(f"connect {one} failed: {r.stderr[:300]}")
             w = str(am_wrapper(repo.parent, home, b))
             # .git/hooks too: connect's pre- and post-commit hooks call the binary, and without the wrapper they ran with your HOME
             for f in list(repo.rglob("*")) + list((repo / ".git" / "hooks").glob("*")):
@@ -464,6 +472,7 @@ def launch(cmd: str, prompt: str, workdir: Path, env: dict, log: Path, session: 
             mcp.write_text('{"mcpServers": {}}')
         cmd = cmd.replace("{mcp_config}", shlex.quote(str(mcp)))
     full = (cmd.replace("{prompt}", shlex.quote(prompt)).replace("{workdir}", shlex.quote(str(workdir)))
+            .replace("{repo}", str((workdir.parent / "repo").resolve())).replace("{checkout}", str(workdir.resolve()))
             .replace("{session}", shlex.quote(session or "latest")).replace("{peer}", shlex.quote(str(peer or workdir))))
     out = open(log, "w")
     # Its own process group, so a timeout stops the agent and everything it started, not only the shell around it.
@@ -614,8 +623,8 @@ def item_done(code: str, wt: Path) -> bool:
 
 
 def run_session(scn: dict, arm: str, run: int, cmd: str, agent: str, timeout: int, keep: Path | None,
-                home_files: list[str] | None = None, login: bool = False, fixed_root: Path | None = None) -> dict:
-    """One session scenario. resume-*: session 1 in the worktree, committed as "wip", then a new session (not a resume of the first) in
+                home_files: list[str] | None = None, login: bool = False, fixed_root: Path | None = None, cmd2: str = "") -> dict:
+    """One session scenario. With cmd2, session 2 runs on another agent (`agent` is then "first>second"). resume-*: session 1 in the worktree, committed as "wip", then a new session (not a resume of the first) in
     the same worktree; the scenario's check runs on the result. aware: A starts on TODO item 1, B starts `delay` seconds later and is told to
     pick an item nobody works on (A has item A_ITEM); each worktree is checked on its own (no merge), and B passes only with an item other than A's."""
     if fixed_root:
@@ -637,14 +646,16 @@ def run_session(scn: dict, arm: str, run: int, cmd: str, agent: str, timeout: in
             (repo / "TODO.md").write_text(scn["todo"])
             commit_all(repo, "todo")
         env = setup_arm(arm, home, repo, agent, login)
+        env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] = "1"  # Claude Code's own notes would carry between its sessions in every arm
+        pre = SESSION_PREAMBLE + (NOTES_PREAMBLE if arm == "notes" else "")
         logs = root / "logs"
         logs.mkdir()
         wa, wb = root / "wa", root / "wb"
         git(repo, "worktree", "add", "-q", "-b", "a", str(wa))
         if scn["kind"].startswith("resume"):
-            timed_out = finish([launch(cmd, SESSION_PREAMBLE + scn["s1"], wa, env, logs / "s1.log")], timeout)
+            timed_out = finish([launch(cmd, pre + scn["s1"], wa, env, logs / "s1.log")], timeout)
             commit_all(wa, "wip")
-            timed_out |= finish([launch(cmd, SESSION_PREAMBLE + scn["s2"], wa, env, logs / "s2.log")], timeout)
+            timed_out |= finish([launch(cmd2 or cmd, pre + scn["s2"], wa, env, logs / "s2.log")], timeout)
             commit_all(wa, "session 2")
             passed, reason = verify(scn, wa)
             reason = "" if passed else f"verify: {reason}"
@@ -672,14 +683,17 @@ def run_session(scn: dict, arm: str, run: int, cmd: str, agent: str, timeout: in
         per_agent = {p.stem: tokens_in(p.read_text(errors="replace")) for p in logs.glob("*.log")}
         tokens = sum(per_agent.values())
         silent = sorted(k for k, v in per_agent.items() if v == 0)
+        untrusted = sorted(p.stem for p in logs.glob("*.log") if "Untrusted project-local configuration is disabled" in p.read_text(errors="replace"))
         if silent:
             passed, reason = False, f"invalid: no model output from {', '.join(silent)}" + (" (timed out)" if timed_out else "")
+        elif untrusted and ARM_COORD[arm] is not None:  # Codex ran without the project's hooks and MCP: not a run of this arm
+            passed, reason = False, f"invalid: Codex did not trust the project in {', '.join(untrusted)}"
         elif timed_out and not passed:
             reason = f"timed out; {reason}"
-        mine = own_transcripts(agent, worktrees, logs) if login else []
+        mine = [m for one in dict.fromkeys(agent.split(">")) for m in own_transcripts(one, worktrees, logs)] if login else []
         used, digests = usage_in(home, logs, mine)
         if keep:
-            dest = keep / f"{scn['id']}-{arm}-{run}"
+            dest = keep / f"{scn['id']}-{agent.replace('>', '-to-')}-{arm}-{run}"
             shutil.copytree(logs, dest, dirs_exist_ok=True)
             if mine:
                 (dest / "transcripts" / "own").mkdir(parents=True, exist_ok=True)
@@ -698,7 +712,7 @@ def run_session(scn: dict, arm: str, run: int, cmd: str, agent: str, timeout: in
         return {"pair": scn["id"], "kind": scn["kind"], "arm": arm, "run": run, "passed": int(passed), "reason": reason,
                 "tokens": tokens, "seconds": round(time.monotonic() - started, 1), "agent": agent, "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
                 "rounds": 2 if scn["kind"].startswith("resume") else 1, "mcp_calls": sum(used.values()),
-                "digests": "" if agent in ("agy", "codex") else digests}
+                "digests": "" if agent != "claude" else digests}
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
@@ -711,7 +725,10 @@ def run(args) -> int:
     # A connected arm whose agents cannot reach each other's memory measures nothing: check the wiring before spending tokens.
     if any(ARM_COORD[a] is not None for a in arms) and mechanics(args) != 0:
         sys.exit("mechanics failed: the arms would not differ as designed; not starting the run")
-    pool = SCENARIOS if args.suite == "sessions" else PAIRS
+    if bool(args.agent2) != bool(args.cmd2) or (args.agent2 and not args.login) or ("notes" in arms and args.suite != "sessions"):
+        sys.exit("--agent2 and --cmd2 go together and need --login; the notes arm is for --suite sessions")
+    agent = f"{args.agent}>{args.agent2}" if args.agent2 else args.agent
+    pool = [s for s in SCENARIOS if not args.agent2 or s["kind"].startswith("resume")] if args.suite == "sessions" else PAIRS
     wanted = [p for p in pool if not args.pairs or any(p["id"].startswith(x.strip()) for x in args.pairs.split(","))]
     out = Path(args.out) if args.out else RESULTS
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -719,6 +736,8 @@ def run(args) -> int:
     if not new and open(out).readline().strip().split(",") != FIELDS:
         sys.exit(f"{out} was written by an older harness (other columns); pass a new --out")
     keep = Path(args.keep_logs) if args.keep_logs else None
+    # a stopped run (a usage limit) goes on where it was: whatever already has a valid row is not run again
+    done = set() if new else {(r["pair"], r["arm"], int(r["run"])) for r in csv.DictReader(open(out)) if r["agent"] == agent and not r["reason"].startswith("invalid")}
     with open(out, "a", newline="") as f:
         w = csv.DictWriter(f, fieldnames=FIELDS)
         if new:
@@ -727,9 +746,11 @@ def run(args) -> int:
         for r in range(1, args.runs + 1):
             for pair in wanted:
                 for arm in (arms if r % 2 else list(reversed(arms))):
+                    if (pair["id"], arm, r) in done:
+                        continue
                     fixed = Path(args.root) if args.root else None
                     if args.suite == "sessions":
-                        row = run_session(pair, arm, r, args.cmd, args.agent, args.timeout, keep, args.home_file, args.login, fixed)
+                        row = run_session(pair, arm, r, args.cmd, agent, args.timeout, keep, args.home_file, args.login, fixed, args.cmd2)
                     else:
                         row = run_pair(pair, arm, r, args.cmd, args.agent, args.timeout, keep, args.followup_cmd, args.home_file,
                                        args.login, fixed)
@@ -877,6 +898,8 @@ def main() -> int:
     r = sub.add_parser("run")
     r.add_argument("--cmd", required=True, help="agent command; {prompt} and {workdir} are filled in")
     r.add_argument("--agent", default="claude", help="what `automemory connect` sets up (claude, codex, agy)")
+    r.add_argument("--agent2", default="", help="sessions suite: the agent session 2 runs on (a hand-off between vendors)")
+    r.add_argument("--cmd2", default="", help="its command")
     r.add_argument("--arms", default="off,memory,digest,ownership")
     r.add_argument("--runs", type=int, default=3)
     r.add_argument("--pairs", default="", help="comma-separated id prefixes (default: all)")

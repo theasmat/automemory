@@ -851,14 +851,14 @@ mod tests {
         assert_eq!(val["model"], "x");
 
         let ops = targets("opencode", &home, &ws, false).unwrap();
-        assert!(ops.iter().any(|o| present(o)));
+        assert!(ops.iter().any(present));
         for op in &ops {
             apply(op).unwrap();
         }
         let val: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert!(val["mcp"].get("automemory").is_none());
         assert_eq!(val["mcp"]["other"]["type"], "remote");
-        assert!(!ops.iter().any(|o| present(o)));
+        assert!(!ops.iter().any(present));
         let _ = fs::remove_dir_all(&dir);
     }
 

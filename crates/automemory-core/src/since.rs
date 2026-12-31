@@ -28,6 +28,11 @@ fn watermark_key(session_id: &str) -> String {
 /// The digest for this prompt, or `None` when nothing changed. The first call of a session only sets the mark: the resume pack
 /// shown at that prompt already carries the project's decisions.
 pub fn since_last_prompt(db: &Database, project_id: Option<&str>, session_id: &str, agent: &str) -> Option<String> {
+    since_last_prompt_besides(db, project_id, session_id, agent, "")
+}
+
+/// The same, leaving out edits to files that `told` (what Tracewise already says at this prompt) names.
+pub fn since_last_prompt_besides(db: &Database, project_id: Option<&str>, session_id: &str, agent: &str, told: &str) -> Option<String> {
     let project_id = project_id?;
     if session_id.is_empty() || session_id == "unknown-session" {
         return None;
@@ -36,7 +41,7 @@ pub fn since_last_prompt(db: &Database, project_id: Option<&str>, session_id: &s
     let prev = db.sync_kv_get(&watermark_key(session_id));
     db.sync_kv_set(&watermark_key(session_id), &now);
     let since = prev?;
-    let lines = changes_between(db, project_id, session_id, agent, &since, &now);
+    let lines = changes_between(db, project_id, session_id, agent, &since, &now, told);
     if lines.is_empty() {
         return None;
     }
@@ -47,10 +52,10 @@ pub fn since_last_prompt(db: &Database, project_id: Option<&str>, session_id: &s
 }
 
 /// Every line for changes in `(since, until]`, decisions first.
-fn changes_between(db: &Database, project_id: &str, session_id: &str, agent: &str, since: &str, until: &str) -> Vec<String> {
+fn changes_between(db: &Database, project_id: &str, session_id: &str, agent: &str, since: &str, until: &str, told: &str) -> Vec<String> {
     let me = canonical_agent(agent);
     let mut lines = decision_lines(db, project_id, session_id, &me, since, until);
-    lines.extend(file_lines(db, project_id, session_id, since, until));
+    lines.extend(file_lines(db, project_id, session_id, since, until, told));
     lines.extend(note_lines(db, project_id, session_id, &me, since, until));
     lines
 }
@@ -254,7 +259,7 @@ fn repo_split(path: &str, roots: &mut HashMap<PathBuf, Option<PathBuf>>) -> (Str
 type Located = (String, Option<PathBuf>);
 
 /// Files another session edited since the last prompt that this session read or edited: one line per other session.
-fn file_lines(db: &Database, project_id: &str, session_id: &str, since: &str, until: &str) -> Vec<String> {
+fn file_lines(db: &Database, project_id: &str, session_id: &str, since: &str, until: &str, told: &str) -> Vec<String> {
     type Row = (String, String, String, String, String);
     let query = |sql: &str, a: &str, b: &str, c: Option<&str>| -> Vec<Row> {
         let conn = db.conn();
@@ -314,7 +319,7 @@ fn file_lines(db: &Database, project_id: &str, session_id: &str, since: &str, un
     }
     let mut lines = Vec::new();
     for (_, (agent, files)) in edited {
-        let hits: Vec<&Located> = files.iter().filter(|(f, _)| mine_files.iter().any(|(g, _)| same_file(f, g))).collect();
+        let hits: Vec<&Located> = files.iter().filter(|(f, _)| mine_files.iter().any(|(g, _)| same_file(f, g)) && !told.split_whitespace().any(|w| w == f)).collect();
         if hits.is_empty() {
             continue;
         }
@@ -628,6 +633,12 @@ mod tests {
         assert!(told.contains(&format!("their own checkout at {}", root.join("wa").display())), "a worktree says where theirs is: {told}");
         assert!(!told.contains("cart.py") && !told.contains("money.py"), "files B never touched, and reads, are not told: {told}");
         assert_eq!(since_last_prompt(&db, Some("p1"), "s-b", "claude"), None, "told once");
+        // a file Tracewise already named at this prompt is not told again; the others are
+        tool_call_at(&db, "s-a", "claude", "Edit", "edit", &input(path("wa", "shop/users.py")));
+        tool_call_at(&db, "s-a", "claude", "Write", "file_write", &input(path("wa", "shop/orders.py")));
+        let notice = "Tracewise: since your last prompt, other actors changed files you work on:\nclaude modify shop/users.py [01X]";
+        let rest = since_last_prompt_besides(&db, Some("p1"), "s-b", "claude", notice).expect("orders.py is still news");
+        assert!(rest.contains("shop/orders.py") && !rest.contains("shop/users.py"), "{rest}");
         // this session's own edits are never echoed
         tool_call_at(&db, "s-b", "claude", "Edit", "edit", &input(path("wb", "shop/users.py")));
         assert_eq!(since_last_prompt(&db, Some("p1"), "s-b", "claude"), None);

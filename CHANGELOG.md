@@ -5,11 +5,20 @@ What has shipped, by area. Dates are in `git log`. Open work: [docs/roadmap.md](
 ## Memory quality plan, step 1 (recall eval)
 
 ### Added
+- Reasons travel with the hand-off: when Tracewise is installed, the checkpoint each Stop leaves carries why the session changed its files (at most five, secrets removed, automatic reasons left out), and the next session of any agent is told, marked as that session's own words. Never copied into `CLAUDE.local.md`. A recalled note whose files changed now says who changed them last, and why.
+- `automemory doctor` and `connect codex` say when Codex does not trust the folder: it then skips the project's hooks and MCP without a word.
+- Multi-agent eval: hand-offs between vendors (`--agent claude --agent2 codex --cmd2 ...`, resume scenarios) and a `notes` arm for the session suite. A connected Codex run whose project was not trusted is marked invalid.
 - After each Stop, Claude Code projects get a "Where we left off" block in `CLAUDE.local.md` (the plan in the user's words, the last session, what a person recorded), so the next session starts informed even when its hooks do not run. The file is kept out of git (`.git/info/exclude`), your own text in it is kept, and `automemory disconnect` removes the block.
 - A session that edited files and left no status or next step on the brief is asked once, at Stop, to leave its hand-off with `continuity.brief` (what is done, what is left, any rule still in force). Turn it off with `AUTOMEMORY_HANDOFF_NUDGE=0`.
 - `memory.recall` says what the code says about the files a note cites: `code_check` is `missing` (the file is gone), `changed` (committed to after the note, or uncommitted edits) or `unchanged`, with a detail line. "Unchanged" only means the cited files are as they were; it is never called verified. It runs git for up to five files per note, so it is on recall and not on every hook.
 
+### Changed
+- AutoMemory costs fewer tokens. The Stop request for a hand-off is made only when the user said more than the automatic record keeps (a prompt between the first and the latest, or a very long one); agents are told that they already have the memory, or that there is none, and the rules no longer send every agent to `memory.list` and `continuity.brief` at the start (agents without hooks still look once). In the hand-off from Antigravity to Claude Code: same passes, about 40% fewer tokens. The resume pack keeps the task through any number of "continue" sessions (the last substantial ask, besides the newest two), puts the user's words before an agent's hand-off, and says when something was cut. Run `automemory connect <agent>` again to refresh the rules in a project.
+
 ### Fixed
+- CI: Linux jobs install the D-Bus headers the OS keychain needs, the gateway job uses the Node version Wrangler requires and shows Wrangler's log when it does not start, and tests with shell-script stand-ins are Unix only. The release workflow gets the same fixes.
+- Another session's edit was told twice at a prompt when Tracewise is installed: the digest now leaves out files Tracewise names, and Tracewise's list is cut to five changes with a count of the rest.
+- Asking Tracewise for a long history always failed with "did not answer": its output was read only after it exited, and more than 64 KB blocked it.
 - A rule or next step an agent wrote in the brief reached the next session's prompt without saying so; it now reads "unverified, written by <agent>", as a person's items do not.
 - Decisions an agent recorded before the trust fix stayed "verified": a one-time migration (schema 24) turns them into the agent's claim. A person's decisions keep their tier.
 - A session that was killed, crashed or hit a usage limit left nothing for the next one, because what the user asked became readable only at Stop. The prompt hook now saves it at once; Stop writes over the same note.

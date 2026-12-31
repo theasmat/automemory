@@ -140,7 +140,7 @@ pub fn parse_file_json(raw: &str, limit: usize) -> Vec<FileChange> {
                 kind: kind.to_string(),
                 session: c["actor"]["session"].as_str().map(str::to_string),
                 when: c["time"]["end"].as_str().unwrap_or_default().to_string(),
-                why: c["why"].as_str().filter(|w| !w.is_empty()).map(str::to_string),
+                why: c["why"].as_str().filter(|w| !w.is_empty() && c["why_auto"].as_bool() != Some(true)).map(str::to_string),
             })
         })
         .take(limit)

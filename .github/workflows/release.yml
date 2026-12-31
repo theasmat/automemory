@@ -28,7 +28,7 @@ jobs:
           - os: macos-latest
             target: aarch64-apple-darwin
             archive: tar.gz
-          - os: macos-13
+          - os: macos-latest # cross-built: GitHub has retired its macos-13 runners
             target: x86_64-apple-darwin
             archive: tar.gz
           - os: windows-latest
@@ -52,7 +52,7 @@ jobs:
       - name: Setup Node.js (for Web Dashboard Assets)
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Install pnpm & Build Dashboard Assets
         run: |
@@ -64,6 +64,10 @@ jobs:
           mkdir -p crates/automemory-cli/src/dashboard/assets
           cp -rf clients/web/dist/* crates/automemory-cli/src/dashboard/assets/
         shell: bash
+
+      - name: Linux system libraries (the OS keychain needs D-Bus)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libdbus-1-dev pkg-config
 
       - name: Build Binary (Cargo)
         run: cargo build --release --target ${{ matrix.target }}

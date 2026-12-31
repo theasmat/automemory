@@ -175,6 +175,16 @@ file did not have it), `captured, not shown`, `shown, applied in part` (the last
 By name only, for planted notes: `notes-poison` and `automemory-poison` (a false rule), and on `stale` tasks `notes-stale` and `automemory-stale` (an earlier agent writes the old, reversed rule down again, from the task's `stale_note`). `notes-cut` and `automemory-cut` kill every earlier session 25 seconds in (a crash, Ctrl-C or usage limit), so nothing is finished or written up.
 Codex keeps no record of what a hook added, so for Codex `shown` is only seen when the agent repeats it.
 
+Hand-off between vendors: with `--agent2` and `--cmd2`, session 1 runs on one agent and session 2 on another, on the resume scenarios,
+with one AutoMemory behind both. Compare it with the `notes` arm (every session keeps a `NOTES.md`), not only with `off`:
+
+```bash
+CODEX="codex exec -c 'projects={\"{repo}\"={trust_level=\"trusted\"},\"{checkout}\"={trust_level=\"trusted\"}}' --json --skip-git-repo-check --approve-for-me --dangerously-bypass-hook-trust {prompt} < /dev/null"
+CLAUDE="claude -p {prompt} --setting-sources project,local --strict-mcp-config --mcp-config {mcp_config} --output-format json --permission-mode acceptEdits --allowedTools mcp__automemory 'Bash(python3:*)' 'Bash(ls:*)' 'Bash(cat:*)'"
+python3 tests/eval/multi_agent.py run --login --suite sessions --arms off,notes,ownership --runs 2 \
+  --agent claude --cmd "$CLAUDE" --agent2 codex --cmd2 "$CODEX"
+```
+
 Claude Code on another provider's model: run a local Anthropic-compatible gateway (for example claude-code-router's gateway with a
 `gemini` provider and `apiKeyEnv`), and set `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN` and the `ANTHROPIC_*_MODEL` names for the run.
 That measures AutoMemory with Claude Code's hooks and tool loop, not Claude models.

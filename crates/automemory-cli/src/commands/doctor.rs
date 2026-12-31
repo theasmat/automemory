@@ -347,7 +347,11 @@ pub fn execute() -> Result<()> {
             };
             let has = |p: &std::path::Path| std::fs::read_to_string(p).is_ok_and(|t| t.contains(super::connect::HOOK_MARKER));
             if let Some(p) = local.iter().find(|p| has(p)) {
-                println!("✓ OK (this folder: {})", p.display());
+                if hint == "codex" && super::connect::codex_trusts(&home, &cwd) == Some(false) {
+                    println!("⚠ written, but Codex does not trust this folder and skips them without a word (no memory, no guardrails): start `codex` here once and accept, or connect globally (`automemory connect codex -g`)");
+                } else {
+                    println!("✓ OK (this folder: {})", p.display());
+                }
             } else if has(&path) {
                 println!("✓ OK (global: {})", path.display());
             } else {

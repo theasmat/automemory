@@ -3,6 +3,7 @@ set -eo pipefail
 
 GATEWAY_URL="http://127.0.0.1:8787"
 ADMIN_SECRET="automemory-admin-dev-secret"
+STRIPE_TEST_SECRET="local-test-only"
 
 TIMESTAMP=$(date +%s)
 ALICE_UID="test_alice_${TIMESTAMP}"
@@ -30,23 +31,33 @@ assert_success() {
 }
 
 # Ensure local database schema is applied
-npx wrangler d1 execute automemory-db --local --file=./schema.sql > /dev/null 2>&1 || true
+# Each run gets its own empty database: the record ids below are fixed.
+STATE_DIR=$(mktemp -d)
+npx wrangler d1 execute automemory-db --local --persist-to "$STATE_DIR" --file=./schema.sql > /dev/null
 
 # If gateway is not running, spawn it in background
 SPAWNED_PID=""
 if ! curl -s "$GATEWAY_URL/health" > /dev/null 2>&1; then
     echo "Starting local Wrangler dev gateway on port 8787..."
-    npx wrangler dev --port 8787 > /tmp/wrangler_test.log 2>&1 &
+    npx wrangler dev --port 8787 --persist-to "$STATE_DIR" --var "STRIPE_WEBHOOK_SECRET:$STRIPE_TEST_SECRET" > /tmp/wrangler_test.log 2>&1 &
     SPAWNED_PID=$!
-    trap 'if [ -n "$SPAWNED_PID" ]; then kill $SPAWNED_PID 2>/dev/null || true; fi' EXIT
+    trap 'kill $SPAWNED_PID 2>/dev/null || true; rm -rf "$STATE_DIR"' EXIT
 
     # Wait for gateway to become healthy
-    for i in {1..30}; do
+    HEALTHY=""
+    for i in {1..120}; do
         if curl -s "$GATEWAY_URL/health" | grep -q '"status":"ok"'; then
+            HEALTHY=1
             break
         fi
+        kill -0 "$SPAWNED_PID" 2>/dev/null || break
         sleep 0.5
     done
+    if [ -z "$HEALTHY" ]; then
+        echo "The gateway did not start. Its log:"
+        cat /tmp/wrangler_test.log
+        exit 1
+    fi
 fi
 
 echo "=========================================================================="
@@ -224,8 +235,15 @@ WEBHOOK_PAYLOAD='{
   }
 }'
 
+UNSIGNED_CODE=$(curl -s -o /dev/null -w "%{http_code}" -X POST -H "Content-Type: application/json" \
+    --data-binary "$WEBHOOK_PAYLOAD" "$GATEWAY_URL/api/v1/billing/webhook")
+[ "$UNSIGNED_CODE" = 403 ] || { echo "An unsigned billing webhook got $UNSIGNED_CODE, expected 403"; exit 1; }
+
+SIGNED_AT=$(date +%s)
+SIGNATURE=$(printf '%s.%s' "$SIGNED_AT" "$WEBHOOK_PAYLOAD" | openssl dgst -sha256 -hmac "$STRIPE_TEST_SECRET" | awk '{print $NF}')
 WEBHOOK_RESP=$(curl -s -X POST -H "Content-Type: application/json" \
-    -d "$WEBHOOK_PAYLOAD" \
+    -H "Stripe-Signature: t=$SIGNED_AT,v1=$SIGNATURE" \
+    --data-binary "$WEBHOOK_PAYLOAD" \
     "$GATEWAY_URL/api/v1/billing/webhook")
 echo "$WEBHOOK_RESP" | grep -q '"received":true'
 echo "$WEBHOOK_RESP" | grep -q '"plan_id":"team"'
@@ -370,15 +388,14 @@ echo "$WEBHOOK_LIST_RESP" | grep -q "$HOOK_ID"
 assert_success "Configured webhook retrieved in active webhooks list"
 
 # 24. Test Webhook Ping Endpoint
-log_test "Webhook Dispatcher Test Ping API"
+log_test "Webhook Test Ping Refuses Private Addresses"
 TEST_PING_RESP=$(curl -s -X POST -H "Authorization: Bearer $TEST_USER_A" \
     -H "Content-Type: application/json" \
     -d '{"url":"http://127.0.0.1:8787/health"}' \
     "$GATEWAY_URL/api/v1/dashboard/webhooks/test")
 echo "DEBUG TEST_PING_RESP: $TEST_PING_RESP"
-echo "$TEST_PING_RESP" | grep -q '"success":true'
-echo "$TEST_PING_RESP" | grep -q '"status":200'
-assert_success "Webhook test ping successfully reached local endpoint with measured latency"
+echo "$TEST_PING_RESP" | grep -q 'Target address is blocked'
+assert_success "Webhook test ping refused a loopback address"
 
 # 25. Delete Webhook
 log_test "Delete Webhook Endpoint"
@@ -455,7 +472,11 @@ assert_success "Vector search correctly isolated results by project slug"
 
 # 30. CLI Device Pairing & Keychain Verification
 log_test "CLI Device Pairing Command (Phrase & QR Code)"
-PAIR_OUTPUT=$(cargo run -q --bin automemory -- sync pair 2>/dev/null)
+cargo build -q --bin automemory
+# A throwaway home and a file key: this must not touch the real keychain or ~/.automemory.
+PAIR_HOME=$(mktemp -d)
+PAIR_OUTPUT=$(HOME="$PAIR_HOME" AUTOMEMORY_SECRETS_BACKEND=file ../../target/debug/automemory sync pair)
+rm -rf "$PAIR_HOME"
 echo "$PAIR_OUTPUT" | grep -q "AutoMemory — Zero-Knowledge Device Pairing"
 echo "$PAIR_OUTPUT" | grep -q "Recovery Phrase:"
 echo "$PAIR_OUTPUT" | grep -q "automemory sync pair --join"
